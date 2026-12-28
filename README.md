@@ -64,9 +64,8 @@ No recording yet? **Try a sample** makes a short one to play with.
 
 Version 0.2 is new. These parts are written but haven't been tried on real hardware yet, so expect rough edges:
 
-- recording a real camera, and blurring or removing what's behind you
+- blurring or removing what's behind you on camera
 - recording an iPhone or iPad
-- a microphone recorded live, rather than from the sample
 
 Reports are very welcome.
 

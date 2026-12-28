@@ -10,6 +10,6 @@ The first public version.
 - Twelve wallpapers, plain colours or your own picture, in six shapes.
 - Exports MP4, HEVC, ProRes and GIF, up to 4K at 60 frames a second.
 
-Written but not yet tried on real hardware: a real camera and removing what's behind you, a live microphone, and recording an iPhone or iPad.
+Written but not yet tried on real hardware: blurring or removing what's behind you, and recording an iPhone or iPad.
 
 It has only been run on macOS 27 so far. It should work on macOS 26, but nobody has tried it there.

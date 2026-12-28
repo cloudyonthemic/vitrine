@@ -1,7 +1,7 @@
 # Contributing
 
-Thank you for wanting to help. Bug reports are as welcome as code, above all from real cameras, microphones and iPhones, which
-haven't been tried much yet.
+Thank you for wanting to help. Bug reports are as welcome as code, above all about iPhones and macOS 26, which
+haven't been tried yet.
 
 [Build it yourself](docs/build.md) explains how to build and test Vitrine, and [How it works](docs/architecture.md) where things are.
 For anything larger than a fix, open an issue first so that we can agree on it.
