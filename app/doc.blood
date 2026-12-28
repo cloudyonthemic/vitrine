@@ -1,0 +1,78 @@
+/// Changing one property of the edit at a time, so that every control can send the same few messages.
+namespace vitrine
+
+@derive(Copy, Eq, Show)
+pub enum Field {
+    // Numbers
+    Pad, Radius, Shadow, BgBlur, BgColor, ZoomSpeed, MotionBlur, CursorSize, CursorSmooth, CamSize, MicGain, SystemGain, CaptionSize, ZoomScale, ClipSpeed
+    // Switches
+    Cursor, CursorIdle, CursorRipple, CamMirror, CamDodge, CamShrink, Denoise, Level, Captions, CaptionLow, Keys, ZoomFollow
+    // Choices
+    Aspect, BgKind, BgName, BgPath, CursorStyle, CamShape, CamCorner, CamBg, LayoutKind
+}
+
+/// The block that is selected in the timeline.
+@derive(Copy, Eq, Show)
+pub enum Track { Clip, Zoom, Layout }
+
+@derive(Copy, Eq, Show)
+pub struct Sel { pub track: Track, pub i: u64 }
+
+fn picked(sel: Option<Sel>, track: Track) -> Option<u64> {
+    if sel is .Some(s) { if s.track == track { return .Some(s.i) } }
+    .None
+}
+
+pub fn set_number(mut e: vitrine.core.Edit, sel: Option<Sel>, field: Field, x: f64) {
+    match field {
+        .Pad => e.pad = x
+        .Radius => e.radius = x
+        .Shadow => e.shadow = x
+        .BgBlur => e.bg_blur = x
+        .BgColor => { e.bg_kind = "color"; e.bg_color = x.to_u64() }
+        .ZoomSpeed => e.zoom_speed = x
+        .MotionBlur => e.motion_blur = x
+        .CursorSize => e.cursor_size = x
+        .CursorSmooth => e.cursor_smooth = x
+        .CamSize => e.cam_size = x
+        .MicGain => e.mic_gain = x
+        .SystemGain => e.system_gain = x
+        .CaptionSize => e.caption_size = x
+        .ZoomScale => if picked(sel, .Zoom) is .Some(i) { if i < e.zooms.len() { e.zooms[i].scale = x } }
+        .ClipSpeed => if picked(sel, .Clip) is .Some(i) { if i < e.clips.len() { e.clips[i].speed = x } }
+        _ => {}
+    }
+}
+
+pub fn flip(mut e: vitrine.core.Edit, sel: Option<Sel>, field: Field) {
+    match field {
+        .Cursor => e.cursor = !e.cursor
+        .CursorIdle => e.cursor_idle = !e.cursor_idle
+        .CursorRipple => e.cursor_ripple = !e.cursor_ripple
+        .CamMirror => e.cam_mirror = !e.cam_mirror
+        .CamDodge => e.cam_dodge = !e.cam_dodge
+        .CamShrink => e.cam_shrink = !e.cam_shrink
+        .Denoise => e.denoise = !e.denoise
+        .Level => e.level = !e.level
+        .Captions => e.captions = !e.captions
+        .CaptionLow => e.caption_low = !e.caption_low
+        .Keys => e.keys = !e.keys
+        .ZoomFollow => if picked(sel, .Zoom) is .Some(i) { if i < e.zooms.len() { e.zooms[i].follow = !e.zooms[i].follow } }
+        _ => {}
+    }
+}
+
+pub fn choose(mut e: vitrine.core.Edit, sel: Option<Sel>, field: Field, what: str) {
+    match field {
+        .Aspect => e.aspect = what.clone()
+        .BgKind => e.bg_kind = what.clone()
+        .BgName => { e.bg_kind = "wallpaper"; e.bg_name = what.clone() }
+        .BgPath => { e.bg_kind = "image"; e.bg_path = what.clone() }
+        .CursorStyle => e.cursor_style = what.clone()
+        .CamShape => e.cam_shape = what.clone()
+        .CamCorner => e.cam_corner = what.clone()
+        .CamBg => e.cam_bg = what.clone()
+        .LayoutKind => if picked(sel, .Layout) is .Some(i) { if i < e.layouts.len() { e.layouts[i].kind = what.clone() } }
+        _ => {}
+    }
+}

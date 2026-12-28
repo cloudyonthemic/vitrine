@@ -1,0 +1,297 @@
+/// The edit document. The engine reads the same shape as JSON (`engine/Sources/Model.swift`).
+/// Times are seconds in the recording, so cutting one part never moves the zooms in another.
+namespace vitrine.core
+
+/// A part of the recording that is kept.
+@derive(std.Json, Copy, Eq, Show)
+pub struct Clip { pub a: f64, pub b: f64, pub speed: f64 = 1.0 }
+
+@derive(std.Json, Copy, Eq, Show)
+pub struct Zoom {
+    pub a: f64
+    pub b: f64
+    pub scale: f64 = 2.0
+    /// Follows the pointer. Otherwise it stays on (`x`, `y`), from 0 to 1 across the recording.
+    pub follow: bool = true
+    pub x: f64 = 0.5
+    pub y: f64 = 0.5
+}
+
+/// How the webcam and the screen share the frame for a while: "overlay", "camera", "split", "screen" or "cutout".
+@derive(std.Json, Eq, Show)
+pub struct Layout { pub a: f64, pub b: f64, pub kind: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Edit {
+    pub clips: Vec<Clip> = []
+    pub zooms: Vec<Zoom> = []
+    pub layouts: Vec<Layout> = []
+
+    pub aspect: str = "auto"
+    pub bg_kind: str = "wallpaper"
+    pub bg_name: str = "bone"
+    pub bg_color: u64 = 0x1E1E21
+    pub bg_path: str = ""
+    pub bg_blur: f64 = 0.0
+    pub pad: f64 = 0.08
+    pub radius: f64 = 0.35
+    pub shadow: f64 = 0.6
+    pub zoom_speed: f64 = 0.5
+    pub motion_blur: f64 = 0.5
+
+    pub cursor: bool = true
+    pub cursor_size: f64 = 1.6
+    pub cursor_smooth: f64 = 0.5
+    pub cursor_style: str = "system"
+    pub cursor_idle: bool = false
+    pub cursor_ripple: bool = false
+
+    pub cam_shape: str = "circle"
+    pub cam_size: f64 = 0.24
+    pub cam_corner: str = "br"
+    pub cam_mirror: bool = true
+    pub cam_dodge: bool = true
+    pub cam_shrink: bool = true
+    pub cam_bg: str = "keep"
+
+    pub mic_gain: f64 = 1.0
+    pub system_gain: f64 = 0.8
+    pub denoise: bool = false
+    pub level: bool = false
+
+    pub captions: bool = false
+    pub caption_size: f64 = 0.5
+    pub caption_low: bool = true
+    pub keys: bool = true
+}
+
+/// The shortest clip, zoom or layout that can be made by dragging, in seconds of recording.
+pub const SHORTEST: f64 = 0.2
+
+pub fn clamp(x: f64, lo: f64, hi: f64) -> f64 { if x < lo || hi < lo { lo } else if x > hi { hi } else { x } }
+
+/// Takes the look of `style` and keeps what belongs to this recording.
+pub fn Edit.dressed(e: Edit, style: Edit) -> Edit {
+    Edit { clips: e.clips.clone(), zooms: e.zooms.clone(), layouts: e.layouts.clone(), ..style.clone() }
+}
+
+// --- Time ---
+
+pub fn Clip.length(c: Clip) -> f64 { (c.b - c.a) / c.speed }
+
+/// How long the finished video is.
+pub fn Edit.length(e: Edit) -> f64 {
+    let t: f64 = 0.0
+    for c in e.clips { t += c.length() }
+    t
+}
+
+/// Where clip `i` starts in the finished video.
+pub fn Edit.start_of(e: Edit, i: u64) -> f64 {
+    let t: f64 = 0.0
+    for j in 0..std.num.min(i, e.clips.len()) { t += e.clips[j].length() }
+    t
+}
+
+/// The clip playing at `t` of the finished video. At a cut, the later one.
+pub fn Edit.clip_at(e: Edit, t: f64) -> Option<u64> {
+    if e.clips.is_empty() { return .None }
+    let at: f64 = 0.0
+    for i in 0..e.clips.len() {
+        at += e.clips[i].length()
+        if t < at { return .Some(i) }
+    }
+    .Some(e.clips.len() - 1)
+}
+
+/// The moment of the recording that plays at `t`.
+pub fn Edit.source(e: Edit, t: f64) -> f64 {
+    let .Some(i) = e.clip_at(t) else { return t }
+    let c = e.clips[i]
+    clamp(c.a + (t - e.start_of(i)) * c.speed, c.a, c.b)
+}
+
+/// When a moment of the recording plays. One that was cut gives the place where it is missing.
+pub fn Edit.output(e: Edit, s: f64) -> f64 {
+    let t: f64 = 0.0
+    for c in e.clips {
+        if s < c.a { return t }
+        if s <= c.b { return t + (s - c.a) / c.speed }
+        t += c.length()
+    }
+    t
+}
+
+/// Whether any of `a` to `b` is still in the video.
+pub fn Edit.keeps(e: Edit, a: f64, b: f64) -> bool {
+    for c in e.clips { if a < c.b - 0.01 && b > c.a + 0.01 { return true } }
+    false
+}
+
+// --- Clips ---
+
+/// Splits the clip playing at `t`. Does nothing right at an edge.
+pub fn Edit.split(mut e: Edit, t: f64) -> bool {
+    let .Some(i) = e.clip_at(t) else { return false }
+    let c = e.clips[i]
+    let s = e.source(t)
+    if s - c.a < SHORTEST / 2.0 || c.b - s < SHORTEST / 2.0 { return false }
+    let out: Vec<Clip> = []
+    for j in 0..e.clips.len() {
+        if j == i {
+            out.push(Clip { a: c.a, b: s, speed: c.speed })
+            out.push(Clip { a: s, b: c.b, speed: c.speed })
+        } else { out.push(e.clips[j]) }
+    }
+    e.clips = move out
+    true
+}
+
+/// Removes clip `i`, unless it is the only one.
+pub fn Edit.drop_clip(mut e: Edit, i: u64) -> bool {
+    if i >= e.clips.len() || e.clips.len() < 2 { return false }
+    let _ = try e.clips.remove(i)
+    true
+}
+
+/// Moves one end of clip `i` to `to` seconds in the recording. It stops at its neighbour.
+pub fn Edit.trim_clip(mut e: Edit, i: u64, left: bool, to: f64, duration: f64) {
+    if i >= e.clips.len() { return }
+    if left {
+        let lo = if i == 0 { 0.0 } else { e.clips[i - 1].b }
+        e.clips[i].a = clamp(to, lo, e.clips[i].b - SHORTEST)
+    } else {
+        let hi = if i + 1 >= e.clips.len() { duration } else { e.clips[i + 1].a }
+        e.clips[i].b = clamp(to, e.clips[i].a + SHORTEST, hi)
+    }
+}
+
+/// Cuts `a` to `b` of the recording out of the video. The last bit of a video can't be cut.
+pub fn Edit.cut(mut e: Edit, a: f64, b: f64) -> bool {
+    let out: Vec<Clip> = []
+    for c in e.clips {
+        if b <= c.a || a >= c.b { out.push(c); continue }
+        if a - c.a > 0.03 { out.push(Clip { b: a, ..c }) }
+        if c.b - b > 0.03 { out.push(Clip { a: b, ..c }) }
+    }
+    if out.is_empty() { return false }
+    e.clips = move out
+    true
+}
+
+/// Brings `a` to `b` of the recording back, joining it to clips that touch it.
+pub fn Edit.uncut(mut e: Edit, a: f64, b: f64) {
+    let out: Vec<Clip> = []
+    let add = Clip { a, b, speed: 1.0 }
+    let placed = false
+    for c in e.clips {
+        if c.b < add.a - 0.035 { out.push(c) }
+        else if c.a > add.b + 0.035 {
+            if !placed { out.push(add); placed = true }
+            out.push(c)
+        } else {
+            add = Clip { a: std.f64.min(add.a, c.a), b: std.f64.max(add.b, c.b), speed: if add.speed == 1.0 { c.speed } else { add.speed } }
+        }
+    }
+    if !placed { out.push(add) }
+    e.clips = move out
+}
+
+// --- Zooms and layouts ---
+
+/// The free stretch around `s`, or nothing when `s` is taken.
+priv fn free_around(spans: Vec<(f64, f64)>, s: f64, duration: f64) -> Option<(f64, f64)> {
+    let lo: f64 = 0.0
+    let hi = duration
+    for (a, b) in spans {
+        if s >= a && s < b { return .None }
+        if b <= s && b > lo { lo = b }
+        if a > s && a < hi { hi = a }
+    }
+    .Some((lo, hi))
+}
+
+/// Room for a new span of about `want` seconds that starts at `s`.
+priv fn room(spans: Vec<(f64, f64)>, s: f64, want: f64, duration: f64) -> Option<(f64, f64)> {
+    let .Some((lo, hi)) = free_around(spans, s, duration) else { return .None }
+    if hi - lo < 0.5 { return .None }
+    let a = clamp(s, lo, std.f64.max(hi - std.f64.min(want, hi - lo), lo))
+    .Some((a, std.f64.min(a + want, hi)))
+}
+
+priv fn Edit.zoom_spans(e: Edit) -> Vec<(f64, f64)> { let out: Vec<(f64, f64)> = []; for z in e.zooms { out.push((z.a, z.b)) }; out }
+priv fn Edit.layout_spans(e: Edit) -> Vec<(f64, f64)> { let out: Vec<(f64, f64)> = []; for l in e.layouts { out.push((l.a, l.b)) }; out }
+
+/// Adds a zoom at `s` in the recording and returns its place in the list.
+pub fn Edit.add_zoom(mut e: Edit, s: f64, duration: f64) -> Option<u64> {
+    let .Some((a, b)) = room(e.zoom_spans(), s, 3.0, duration) else { return .None }
+    e.zooms.push(Zoom { a, b })
+    e.zooms.sort_by { x, y => if x.a < y.a { .Less } else if x.a > y.a { .Greater } else { .Equal } }
+    for i in 0..e.zooms.len() { if e.zooms[i].a == a { return .Some(i) } }
+    .None
+}
+
+pub fn Edit.add_layout(mut e: Edit, s: f64, kind: str, duration: f64) -> Option<u64> {
+    let .Some((a, b)) = room(e.layout_spans(), s, 4.0, duration) else { return .None }
+    e.layouts.push(Layout { a, b, kind: kind.clone() })
+    e.layouts.sort_by { x, y => if x.a < y.a { .Less } else if x.a > y.a { .Greater } else { .Equal } }
+    for i in 0..e.layouts.len() { if e.layouts[i].a == a { return .Some(i) } }
+    .None
+}
+
+/// Which part of a block is being dragged.
+@derive(Copy, Eq, Show) pub enum Grip { Left, Body, Right }
+
+/// Where a span lands when it is dragged by `by` seconds between its neighbours.
+pub fn dragged(from: (f64, f64), grip: Grip, by: f64, lo: f64, hi: f64) -> (f64, f64) {
+    let (a, b) = from
+    match grip {
+        .Left => (clamp(a + by, lo, b - SHORTEST), b)
+        .Right => (a, clamp(b + by, a + SHORTEST, hi))
+        .Body => { let at = clamp(a + by, lo, hi - (b - a)); (at, at + (b - a)) }
+    }
+}
+
+/// The room zoom `i` can move in.
+pub fn Edit.zoom_room(e: Edit, i: u64, duration: f64) -> (f64, f64) {
+    (if i == 0 { 0.0 } else { e.zooms[i - 1].b }, if i + 1 < e.zooms.len() { e.zooms[i + 1].a } else { duration })
+}
+
+pub fn Edit.layout_room(e: Edit, i: u64, duration: f64) -> (f64, f64) {
+    (if i == 0 { 0.0 } else { e.layouts[i - 1].b }, if i + 1 < e.layouts.len() { e.layouts[i + 1].a } else { duration })
+}
+
+// --- Undo ---
+
+/// Edits before and after the current one. Changes made in one drag count as one step.
+pub struct History {
+    pub past: Vec<Edit> = []
+    pub future: Vec<Edit> = []
+    /// What the last change was. A change with the same tag joins it.
+    pub tag: str = ""
+}
+
+pub fn History.mark(mut h: History, before: Edit, tag: str) {
+    h.future.clear()
+    if !tag.is_empty() && tag == h.tag { return }
+    h.tag = tag.clone()
+    h.past.push(before.clone())
+    if h.past.len() > 200 { let _ = try h.past.remove(0) }
+}
+
+/// Ends a drag, so that the next one is a new step.
+pub fn History.rest(mut h: History) { h.tag = "" }
+
+pub fn History.undo(mut h: History, now: Edit) -> Option<Edit> {
+    h.tag = ""
+    let old = h.past.pop() catch { NotFound { .. } => return .None }
+    h.future.push(now.clone())
+    .Some(move old)
+}
+
+pub fn History.redo(mut h: History, now: Edit) -> Option<Edit> {
+    h.tag = ""
+    let next = h.future.pop() catch { NotFound { .. } => return .None }
+    h.past.push(now.clone())
+    .Some(move next)
+}

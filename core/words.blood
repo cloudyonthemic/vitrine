@@ -1,0 +1,64 @@
+/// Editing by what was said.
+namespace vitrine.core
+
+/// One spoken word and when it was said, in seconds of the recording.
+@derive(std.Json, Eq, Show)
+pub struct Word { pub a: f64, pub b: f64, pub w: str }
+
+priv const FILLERS: [str; 9] = ["um", "uh", "umm", "uhh", "uhm", "erm", "er", "hmm", "mm"]
+
+/// The letters of a word in lower case, without its punctuation.
+pub fn bare(w: str) -> str {
+    let out: Vec<u8> = []
+    for i in 0..w.len() {
+        let c = w.byte(i)
+        if c >= 'A' && c <= 'Z' { out.push(c + 32) } else if c >= 'a' && c <= 'z' { out.push(c) }
+    }
+    std.text.from_utf8(out) ?? ""
+}
+
+pub fn is_filler(w: str) -> bool {
+    let b = bare(w)
+    for f in FILLERS { if b == f { return true } }
+    false
+}
+
+/// The stretch to cut for word `i`. It reaches halfway into the gaps beside it, so that nothing of
+/// the word is left, but never far into a pause.
+pub fn word_span(words: Vec<Word>, i: u64) -> (f64, f64) {
+    let w = words[i]
+    let a = if i == 0 { w.a } else { std.f64.max(w.a - 0.08, (words[i - 1].b + w.a) / 2.0) }
+    let b = if i + 1 >= words.len() { w.b } else { std.f64.min(w.b + 0.08, (w.b + words[i + 1].a) / 2.0) }
+    (std.f64.min(a, w.a), std.f64.max(b, w.b))
+}
+
+/// Filler words that are still in the video.
+pub fn fillers(e: Edit, words: Vec<Word>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..words.len() { if is_filler(words[i].w) && has_word(e, words, i) { out.push(i) } }
+    out
+}
+
+/// Whether the middle of word `i` is still in the video.
+pub fn has_word(e: Edit, words: Vec<Word>, i: u64) -> bool {
+    let m = (words[i].a + words[i].b) / 2.0
+    e.keeps(m - 0.02, m + 0.02)
+}
+
+/// Pauses longer than this are shortened to about `BREATH`.
+pub const PAUSE: f64 = 0.9
+pub const BREATH: f64 = 0.35
+
+/// The part to cut from every long pause that is still in the video.
+pub fn pauses(e: Edit, words: Vec<Word>) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    for i in 1..std.num.max(words.len(), 1) {
+        let gap = words[i].a - words[i - 1].b
+        if gap <= PAUSE { continue }
+        let a = words[i - 1].b + BREATH / 2.0
+        let b = words[i].a - BREATH / 2.0
+        let m = (a + b) / 2.0
+        if e.keeps(m - 0.1, m + 0.1) { out.push((a, b)) }
+    }
+    out
+}

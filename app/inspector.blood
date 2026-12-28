@@ -1,0 +1,381 @@
+/// The panel on the right: the look of the whole video, or the block selected in the timeline.
+namespace vitrine
+
+/// Slots of the window's pictures. The library's cards use 16 to 39.
+pub const SLOT_FRAME: u32 = 1
+pub const SLOT_STILL: u32 = 2
+pub const SLOT_PAPER: u32 = 3
+pub const SLOT_GLOW: u32 = 40
+pub const SLOT_ART: u32 = 41
+pub const SLOT_COVER: u32 = 42
+pub const SLOT_COVER_GLOW: u32 = 43
+/// How much of a glow's width and height its picture takes up.
+pub const GLOW_W: f32 = 0.60
+pub const GLOW_H: f32 = 0.54
+
+priv fn title(mut v: ui.View<Msg>, key: str, text: str) {
+    v.row(key, ui.Box { pad: ui.Insets { left: 2.0, top: 16.0, bottom: 3.0 } }) { mut v =>
+        say(mut v, "text", text, 13.0, ui.FACE_SEMIBOLD, INK)
+        v.describe_heading()
+    }
+}
+
+/// Which of `ids` is `now`.
+fn place(ids: [str], now: str) -> u64 {
+    for i in 0..ids.len() { if ids[i] == now { return i } }
+    ids.len()
+}
+
+priv const FLAT: [u32; 14] = [0x0B0B0C, 0x1E1E21, 0x3A3A3F, 0x6E6E74, 0xA9A9B0, 0xDCDCE0, 0xFFFFFF, 0x1E3A6E, 0x5B3A78, 0x5A1F2E, 0xE2583A, 0xF2C14E, 0xF6BFB4, 0x9CC2F2]
+
+priv const BG_KINDS: [str; 3] = ["wallpaper", "color", "image"]
+priv const ASPECTS: [str; 6] = ["auto", "16:9", "4:3", "1:1", "4:5", "9:16"]
+priv const POINTERS: [str; 4] = ["system", "dark", "light", "touch"]
+priv const SHAPES: [str; 3] = ["circle", "rounded", "wide"]
+priv const CORNERS: [str; 4] = ["tl", "tr", "bl", "br"]
+priv const CAM_BGS: [str; 3] = ["keep", "blur", "cutout"]
+priv const LAYOUTS: [str; 5] = ["camera", "split", "cutout", "screen", "overlay"]
+
+/// The outline of a swatch, lit when it's the chosen one.
+priv fn ring(on: bool) -> ui.Style {
+    ui.Style { radius: 11.0, squircle: true, bg: .Some(ui.Color.clear()), border_w: 2.0, border: .Some(if on { c(LIT) } else { ui.Color.clear() }), hover_border: .Some(if on { c(LIT) } else { light(0.14) }) }
+}
+
+/// The shapes a video can have, drawn as they are.
+priv fn shapes(mut v: ui.View<Msg>, now: u64) {
+    let sizes: [(f32, f32); 6] = [(19.0, 13.0), (20.0, 11.25), (17.0, 12.75), (14.0, 14.0), (12.8, 16.0), (9.6, 17.0)]
+    let names = ["Auto", "16:9", "4:3", "1:1", "4:5", "9:16"]
+    let step = INNER / 6.0
+    let shell = v.style(ui.Style { bg: .Some(shade(SUNK)), radius: 11.0, squircle: true })
+    v.stack("aspect", ui.Box { style: shell, w: .Fixed(INNER), h: .Fixed(54.0) }) { mut v =>
+        let x = slot_x(mut v, "key", now, 6, (INNER - 4.0) / 6.0)
+        if x >= 0.0 {
+            v.row("lit", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 2.0 + x, top: 2.0 } }) { mut v =>
+                v.decorative()
+                let lit = v.style(vitrine.key(9.0, LIFTED))
+                block(mut v, "key", .Fixed((INNER - 4.0) / 6.0), .Fixed(50.0), lit)
+            }
+        }
+        v.row("tiles", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for i in 0..6u64 {
+                let on = i == now
+                let (w, h) = sizes[i]
+                let clear = ui.Style { bg: .Some(ui.Color.clear()), radius: 9.0 }
+                face_button(mut v, "a$i", names[i], .Fixed(step), 54.0, clear, .Some(on), .Pick { field: .Aspect, what: ASPECTS[i].clone() }) { mut v =>
+                    v.col("tile", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+                        v.row("room", ui.Box { h: .Fixed(18.0), align: .Center, justify: .Center }) { mut v =>
+                            let st = v.style(ui.Style { border_w: 1.5, border: .Some(c(if on { INK } else { DIM })), radius: 3.0, bg: .Some(if i == 0 { ui.Color.clear() } else { light(if on { 0.10 } else { 0.03 }) }) })
+                            block(mut v, "shape", .Fixed(w), .Fixed(h), st)
+                        }
+                        say(mut v, "name", names[i], 10.5, ui.FACE_MEDIUM, if on { INK } else { DIM })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn canvas_tab(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    segments(mut v, "kind", ["Wallpaper", "Colour", "Picture"], place(BG_KINDS, e.bg_kind), INNER) { i => .Pick { field: .BgKind, what: BG_KINDS[i].clone() } }
+    gap(mut v, "g0", 6.0)
+    if e.bg_kind == "color" {
+        for r in 0..2u64 {
+            v.row_ix(r, ui.Box { justify: .SpaceBetween }) { mut v =>
+                for i in r * 7..r * 7 + 7 {
+                    let on = e.bg_color == FLAT[i].to_u64()
+                    face_button(mut v, "c$i", "Colour ${i + 1}", .Fixed(37.0), 37.0, ring(on), .Some(on), .Set { field: .BgColor, value: FLAT[i].to_f64() }) { mut v =>
+                        let fill = v.style(ui.Style { bg: .Some(c(FLAT[i])), radius: 7.0, squircle: true })
+                        block(mut v, "fill", .Fixed(29.0), .Fixed(29.0), fill)
+                    }
+                }
+            }
+        }
+    } else if e.bg_kind == "image" {
+        action(mut v, "choose", if e.bg_path.is_empty() { "Choose a picture…" } else { "Choose another picture…" }, "photo", .Plain, .Fill, .ChoosePicture)
+    } else {
+        for r in 0..(a.papers.len() + 3) / 4 {
+            v.row_ix(r, ui.Box { justify: .SpaceBetween }) { mut v =>
+                for i in r * 4..std.num.min(r * 4 + 4, a.papers.len()) {
+                    let on = e.bg_name == a.papers[i].id
+                    face_button(mut v, "p$i", a.papers[i].name, .Fixed(69.0), 50.0, ring(on), .Some(on), .Pick { field: .BgName, what: a.papers[i].id.clone() }) { mut v =>
+                        picture(mut v, "paper", SLOT_PAPER + i.to_u32(), 61.0, 42.0, 7.0)
+                    }
+                }
+            }
+        }
+    }
+    if e.bg_kind != "color" { gap(mut v, "gb", 2.0); slider(mut v, "blur", "Blur", vitrine.core.percent(e.bg_blur), e.bg_blur, 0.0, 1.0, .BgBlur) }
+    title(mut v, "t1", "Frame")
+    shapes(mut v, place(ASPECTS, e.aspect))
+    slider(mut v, "pad", "Padding", vitrine.core.percent(e.pad / 0.25), e.pad, 0.0, 0.25, .Pad)
+    slider(mut v, "radius", "Corners", vitrine.core.percent(e.radius), e.radius, 0.0, 1.0, .Radius)
+    slider(mut v, "shadow", "Shadow", vitrine.core.percent(e.shadow), e.shadow, 0.0, 1.0, .Shadow)
+    title(mut v, "t2", "Motion")
+    slider(mut v, "speed", "Zoom speed", vitrine.core.percent(e.zoom_speed), e.zoom_speed, 0.0, 1.0, .ZoomSpeed)
+    slider(mut v, "smear", "Motion blur", vitrine.core.percent(e.motion_blur), e.motion_blur, 0.0, 1.0, .MotionBlur)
+    gap(mut v, "g2", 8.0)
+    action(mut v, "auto", "Zoom in on clicks again", "plus.magnifyingglass", .Plain, .Fill, .AutoZoom)
+    action(mut v, "keep", "Use this look for new recordings", "paintbrush", .Plain, .Fill, .KeepLook)
+}
+
+priv fn cursor_tab(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    switch(mut v, "show", "Show the pointer", e.cursor, .Flip { field: .Cursor })
+    if !e.cursor { return }
+    title(mut v, "t1", "Style")
+    segments(mut v, "style", ["Recorded", "Dark", "Light", "Touch"], std.num.min(place(POINTERS, e.cursor_style), 3), INNER) { i => .Pick { field: .CursorStyle, what: POINTERS[i].clone() } }
+    gap(mut v, "g1", 4.0)
+    slider(mut v, "size", "Size", "${vitrine.core.short_number(std.f64.round(e.cursor_size * 10.0) / 10.0)}×", e.cursor_size, 1.0, 4.0, .CursorSize)
+    slider(mut v, "smooth", "Smoothing", vitrine.core.percent(e.cursor_smooth), e.cursor_smooth, 0.0, 1.0, .CursorSmooth)
+    gap(mut v, "g2", 4.0)
+    switch(mut v, "idle", "Hide when it isn't moving", e.cursor_idle, .Flip { field: .CursorIdle })
+    switch(mut v, "ripple", "Ripple on clicks", e.cursor_ripple, .Flip { field: .CursorRipple })
+}
+
+priv fn camera_tab(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    if !a.ed.info.has_camera { note(mut v, "none", "This recording has no camera. Choose one in the recording bar before you start."); return }
+    segments(mut v, "shape", ["Circle", "Rounded", "Wide"], place(SHAPES, e.cam_shape), INNER) { i => .Pick { field: .CamShape, what: SHAPES[i].clone() } }
+    gap(mut v, "g1", 4.0)
+    slider(mut v, "size", "Size", vitrine.core.percent(e.cam_size), e.cam_size, 0.12, 0.5, .CamSize)
+    v.row("place", ui.Box { align: .Center, h: .Fixed(62.0) }) { mut v =>
+        say(mut v, "label", "Corner", 13.0, ui.FACE_REGULAR, INK)
+        v.space()
+        let shell = v.style(ui.Style { bg: .Some(shade(SUNK)), radius: 10.0, squircle: true, pad: ui.Insets.all(4.0) })
+        v.col("corners", ui.Box { style: shell, w: .Fixed(78.0), h: .Fixed(52.0), justify: .SpaceBetween }) { mut v =>
+            for r in 0..2u64 {
+                v.row_ix(r, ui.Box { justify: .SpaceBetween }) { mut v =>
+                    for i in r * 2..r * 2 + 2 {
+                        let on = e.cam_corner == CORNERS[i]
+                        let st = ui.Style { radius: 5.0, bg: .Some(if on { c(LIT) } else { light(RAISED) }), hover_bg: .Some(if on { c(LIT) } else { light(0.14) }) }
+                        face_button(mut v, "k$i", ["Top left", "Top right", "Bottom left", "Bottom right"][i], .Fixed(26.0), 20.0, st, .Some(on), .Pick { field: .CamCorner, what: CORNERS[i].clone() }) { mut _v => }
+                    }
+                }
+            }
+        }
+    }
+    title(mut v, "t1", "Background")
+    segments(mut v, "bg", ["As it is", "Blurred", "Removed"], place(CAM_BGS, e.cam_bg), INNER) { i => .Pick { field: .CamBg, what: CAM_BGS[i].clone() } }
+    gap(mut v, "g2", 4.0)
+    switch(mut v, "mirror", "Mirrored", e.cam_mirror, .Flip { field: .CamMirror })
+    switch(mut v, "dodge", "Move away from the pointer", e.cam_dodge, .Flip { field: .CamDodge })
+    switch(mut v, "shrink", "Shrink while zoomed in", e.cam_shrink, .Flip { field: .CamShrink })
+}
+
+priv fn audio_tab(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    let i = a.ed.info
+    if !i.has_mic && !i.has_system { note(mut v, "none", "This recording has no sound."); return }
+    if i.has_mic {
+        slider(mut v, "mic", "Voice", vitrine.core.percent(e.mic_gain), e.mic_gain, 0.0, 2.0, .MicGain)
+        switch(mut v, "denoise", "Remove background noise", e.denoise, .Flip { field: .Denoise })
+        switch(mut v, "level", "Keep the voice at one level", e.level, .Flip { field: .Level })
+    }
+    if i.has_system { slider(mut v, "system", "Sound of the Mac", vitrine.core.percent(e.system_gain), e.system_gain, 0.0, 2.0, .SystemGain) }
+}
+
+/// How many words are shown at once. A long transcript shows the part around the playhead.
+priv const WORDS: u64 = 1000
+
+/// The spoken words, in lines. A word that was cut is struck out.
+priv fn transcript(a: App, mut v: ui.View<Msg>) {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let words = a.ed.words
+    let now = a.ed.edit.source(a.ed.t)
+    let page: u64 = 0
+    while (page + 1) * WORDS < words.len() && words[(page + 1) * WORDS].a <= now + 0.001 { page += 1 }
+    let i = page * WORDS
+    let end = std.num.min(i + WORDS, words.len())
+    let line: u64 = 0
+    if page > 0 { push_button(mut v, "earlier", "Earlier words", .Plain, .Fill, .Seek { t: a.ed.edit.output(words[(page - 1) * WORDS].a) }) }
+    while i < end {
+        let from = i
+        let x: f32 = 0.0
+        while i < end {
+            let w = v.measure_text(words[i].w, font) + 8.0
+            if i > from && x + w > INNER { break }
+            x += w
+            i += 1
+        }
+        v.row_ix(line, ui.Box { h: .Fixed(24.0), align: .Center }) { mut v =>
+            for k in from..i {
+                let here = vitrine.core.has_word(a.ed.edit, words, k)
+                let said = here && now >= words[k].a && now < words[k].b
+                let st = v.style(ui.Style {
+                    font, color: .Some(c(if here { INK } else { FAINT })), bg: .Some(if said { light(0.16) } else { ui.Color.clear() })
+                    hover_bg: .Some(light(RAISED)), radius: 5.0, pad: ui.Insets.xy(4.0, 2.0)
+                })
+                v.stack_ix(k, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    v.text_box("word", words[k].w, .Hug, .Hug, st)
+                    if !here {
+                        let cut = v.style(ui.Style { bg: .Some(c(RECORD)) })
+                        v.col("cut", ui.Box { w: .Fill, h: .Fill, justify: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => block(mut v, "line", .Fill, .Fixed(1.5), cut) }
+                    }
+                }
+                v.on_input { move ev => match ev.kind { .Down { .. } => .Send(.Word { i: k, reach: ev.mods.shift }), _ => .Pass } }
+            }
+        }
+        line += 1
+    }
+    if end < words.len() { push_button(mut v, "later", "Later words", .Plain, .Fill, .Seek { t: a.ed.edit.output(words[end].a) + 0.01 }) }
+}
+
+priv fn words_tab(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    if a.ed.info.has_mic {
+        if a.ed.words.is_empty() {
+            note(mut v, "about", "Turn the voice into text on this Mac. Then cut the video by clicking words, and add captions.")
+            gap(mut v, "g0", 4.0)
+            action(mut v, "hear", if a.ed.hearing { "Listening…" } else { "Transcribe" }, "waveform", if a.ed.hearing { .Plain } else { .Main }, .Fill, .Transcribe)
+        } else {
+            switch(mut v, "captions", "Show captions", e.captions, .Flip { field: .Captions })
+            if e.captions {
+                slider(mut v, "size", "Size", vitrine.core.percent(e.caption_size), e.caption_size, 0.0, 1.0, .CaptionSize)
+                switch(mut v, "low", "At the bottom", e.caption_low, .Flip { field: .CaptionLow })
+            }
+        }
+    }
+    switch(mut v, "keys", "Show keyboard shortcuts", e.keys, .Flip { field: .Keys })
+    if a.ed.words.is_empty() { return }
+    title(mut v, "t1", "Cut by words")
+    note(mut v, "how", "Click a word to cut it, and again to bring it back. Shift-click for several.")
+    gap(mut v, "g1", 2.0)
+    action(mut v, "fillers", "Remove “um” and “uh”", "scissors", .Plain, .Fill, .DropFillers)
+    action(mut v, "pauses", "Shorten long pauses", "arrow.right.and.line.vertical.and.arrow.left", .Plain, .Fill, .DropPauses)
+    gap(mut v, "g2", 4.0)
+    v.col("words", ui.Box { }) { mut v => transcript(a, mut v) }
+}
+
+/// Where a zoom that stays put looks. The frame can be dragged.
+priv fn aim_pad(a: App, z: vitrine.core.Zoom, mut v: ui.View<Msg>) {
+    let i = a.ed.info
+    let ratio = if i.height > 0 { i.width.to_f32() / i.height.to_f32() } else { 1.6 }
+    let w = std.f32.min(INNER, 210.0 * ratio)
+    let h = std.f32.round(w / ratio)
+    v.row("aim", ui.Box { justify: .Center }) { mut v =>
+        let st = v.style(ui.Style { bg: .Some(shade(0.4)), radius: 10.0, squircle: true, clip_children: true })
+        v.stack("pad", ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            if a.ed.still { picture(mut v, "still", SLOT_STILL, w, h, 10.0) }
+            let bw = w / z.scale.to_f32()
+            let bh = h / z.scale.to_f32()
+            let x = std.f32.min(std.f32.max(z.x.to_f32() * w - bw / 2.0, 0.0), w - bw)
+            let y = std.f32.min(std.f32.max(z.y.to_f32() * h - bh / 2.0, 0.0), h - bh)
+            v.col("place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x, top: y } }) { mut v =>
+                v.decorative()
+                let frame = v.style(ui.Style { border_w: 2.0, border: .Some(c(if z.follow { DIM } else { LIT })), radius: 5.0 })
+                block(mut v, "frame", .Fixed(bw), .Fixed(bh), frame)
+            }
+        }
+        v.on_drag { ev =>
+            if ev.kind is .End || ev.kind is .Cancel { return .Some(.Rest) }
+            .Some(.Aim { x: ev.ratio_x().to_f64(), y: ev.ratio_y().to_f64() })
+        }
+    }
+}
+
+priv const SPEEDS: [f64; 6] = [0.5, 1.0, 1.5, 2.0, 4.0, 8.0]
+
+priv fn selected(a: App, s: Sel, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    let name = match s.track { .Clip => "Clip", .Zoom => "Zoom", .Layout => "Camera" }
+    v.row("head", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 2.0 } }) { mut v =>
+        heading(mut v, "name", name, 17.0)
+        v.space()
+        icon_button(mut v, "close", "Done", "xmark", false, .Select { at: .None })
+    }
+    match s.track {
+        .Clip => if s.i < e.clips.len() {
+            let speed = e.clips[s.i].speed
+            title(mut v, "t1", "Speed")
+            let at = SPEEDS.len()
+            for i in 0..SPEEDS.len() { if SPEEDS[i] == speed { at = i } }
+            segments(mut v, "speed", ["½×", "1×", "1½×", "2×", "4×", "8×"], at, INNER) { i => .Set { field: .ClipSpeed, value: SPEEDS[i] } }
+            gap(mut v, "g1", 6.0)
+            note(mut v, "how", "${vitrine.core.fine_clock(e.clips[s.i].length())} long. Drag its ends in the timeline to trim it.")
+        }
+        .Zoom => if s.i < e.zooms.len() {
+            let z = e.zooms[s.i]
+            slider(mut v, "scale", "Amount", "${vitrine.core.short_number(std.f64.round(z.scale * 10.0) / 10.0)}×", z.scale, 1.1, 5.0, .ZoomScale)
+            switch(mut v, "follow", "Follow the pointer", z.follow, .Flip { field: .ZoomFollow })
+            gap(mut v, "g1", 4.0)
+            aim_pad(a, z, mut v)
+            gap(mut v, "g2", 4.0)
+            note(mut v, "how", if z.follow { "To look at one place instead, drag on the picture." } else { "Drag on the picture to choose where to look." })
+        }
+        .Layout => if s.i < e.layouts.len() {
+            let now = place(LAYOUTS, e.layouts[s.i].kind)
+            let names = ["Camera fills the frame", "Side by side", "You in front of the screen", "Screen only", "Camera in the corner"]
+            for i in 0..names.len() {
+                let on = i == now
+                let st = v.style(ui.Style { pad: ui.Insets.xy(12.0, 0.0), ..quiet(on, ROUND) })
+                v.row_ix(i, ui.Box { style: st, h: .Fixed(34.0), align: .Center }) { mut v =>
+                    v.on_click(.Pick { field: .LayoutKind, what: LAYOUTS[i].clone() })
+                    v.describe_click_label(names[i])
+                    v.describe_radio(on)
+                    say(mut v, "name", names[i], 13.0, ui.FACE_REGULAR, INK)
+                    v.space()
+                    if on { symbol(mut v, "on", "checkmark", 12.0, INK) }
+                }
+            }
+        }
+    }
+    gap(mut v, "g9", 8.0)
+    action(mut v, "delete", "Delete", "trash", .Plain, .Fill, .Delete)
+}
+
+priv const TAB_W: f32 = (INNER + 8.0) / 5.0
+priv const TAB_H: f32 = 52.0
+
+priv fn tab(mut v: ui.View<Msg>, a: App, key: str, label: str, says: str, icon: str, to: Tab) {
+    let on = a.ed.tab == to && a.ed.sel is .None
+    let clear = ui.Style { radius: 12.0, squircle: true, bg: .Some(ui.Color.clear()), hover_bg: .Some(if on { ui.Color.clear() } else { light(0.02) }) }
+    face_button(mut v, key, says, .Fixed(TAB_W), TAB_H, clear, .Some(on), .Turn { tab: to }) { mut v =>
+        v.col("tile", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 3.0 }) { mut v =>
+            symbol(mut v, "icon", icon, 15.0, if on { INK } else { DIM })
+            say(mut v, "name", label, 10.5, ui.FACE_MEDIUM, if on { INK } else { DIM })
+        }
+    }
+}
+
+fn draw_inspector(a: App, mut v: ui.View<Msg>) {
+    let st = v.style(pane(PANE_ROUND))
+    v.col("side", ui.Box { w: .Fixed(SIDE), h: .Fill, pad: ui.Insets { right: MARGIN, bottom: MARGIN } }) { mut v =>
+    v.col("inspector", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
+        v.stack("tabs", ui.Box { h: .Fixed(TAB_H + 14.0), pad: ui.Insets { left: 10.0, top: 8.0, right: 10.0 } }) { mut v =>
+            let at: u64 = if a.ed.sel is .Some(_) { 9 } else { match a.ed.tab { .Canvas => 0, .Cursor => 1, .Camera => 2, .Audio => 3, .Words => 4 } }
+            let x = slot_x(mut v, "key", at, 5, TAB_W)
+            if x >= 0.0 {
+                v.row("lit", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x } }) { mut v =>
+                    v.decorative()
+                    let lit = v.style(vitrine.key(12.0, 0.060))
+                    block(mut v, "key", .Fixed(TAB_W), .Fixed(TAB_H), lit)
+                }
+            }
+            v.row("row", ui.Box { w: .Fill, h: .Fixed(TAB_H) }) { mut v =>
+                tab(mut v, a, "canvas", "Scene", "Background and frame", "photo", .Canvas)
+                tab(mut v, a, "cursor", "Pointer", "Pointer", "cursorarrow", .Cursor)
+                tab(mut v, a, "camera", "Camera", "Camera", "video", .Camera)
+                tab(mut v, a, "audio", "Sound", "Sound", "waveform", .Audio)
+                tab(mut v, a, "words", "Words", "Words", "captions.bubble", .Words)
+            }
+        }
+        let line = v.style(ui.Style { bg: .Some(light(0.025)) })
+        block(mut v, "line", .Fill, .Fixed(1.0), line)
+        v.scroll("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let key = if a.ed.sel is .Some(_) { "selected" } else { match a.ed.tab { .Canvas => "canvas", .Cursor => "cursor", .Camera => "camera", .Audio => "audio", .Words => "words" } }
+            let come = v.style(ui.Style { fade_enter: true, enter_dy: 6.0 })
+            v.col(key, ui.Box { style: come, gap: 6.0, pad: ui.Insets { left: 14.0, top: 14.0, right: 14.0, bottom: 18.0 } }) { mut v =>
+                if a.ed.sel is .Some(s) { selected(a, s, mut v); return }
+                match a.ed.tab {
+                    .Canvas => canvas_tab(a, mut v)
+                    .Cursor => cursor_tab(a, mut v)
+                    .Camera => camera_tab(a, mut v)
+                    .Audio => audio_tab(a, mut v)
+                    .Words => words_tab(a, mut v)
+                }
+            }
+        }
+    }
+    }
+}

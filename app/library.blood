@@ -1,0 +1,246 @@
+/// The first page: a button to record, and what has been recorded.
+namespace vitrine
+
+pub const CARD_W: f32 = 256.0
+
+/// The slot of the window's pictures that card `i` of the page uses.
+pub fn card_slot(i: u64) -> u32 { (16 + i).to_u32() }
+
+fn picture(mut v: ui.View<Msg>, key: str, slot: u32, w: f32, h: f32, radius: f32) {
+    if ui.ExternalSlot.new(slot) is .Some(s) {
+        let st = v.style(ui.Style { radius, squircle: radius > 0.0, clip_children: true })
+        v.stack(key, ui.Box { style: st, w: .Fixed(w), h: .Fixed(h) }) { mut v => v.image("image", ui.Size { w, h }, ui.ImageId.external(s)) }
+    }
+}
+
+/// Two layers of the same picture: the light it throws around itself, then the picture with a lit rim.
+/// `w` and `h` are the picture's size, and the light goes past it on every side.
+fn lit_picture(mut v: ui.View<Msg>, key: str, slot: u32, w: f32, h: f32, radius: f32) {
+    v.stack(key, ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+        let under = v.style(ui.Style { radius, squircle: true, bg: .Some(c(0x000000)), shadow_blur: 44.0, shadow_dy: 16.0, shadow_alpha: 0.55 })
+        block(mut v, "under", .Fill, .Fill, under)
+        picture(mut v, "picture", slot, w, h, radius)
+        rim(mut v, radius)
+    }
+}
+
+/// The thin light along the edge of a picture.
+fn rim(mut v: ui.View<Msg>, radius: f32) {
+    let st = v.style(ui.Style { radius, squircle: true, border_w: 0.75, border: .Some(light(0.13)), blocks_input: false })
+    v.col("rim", ui.Box { style: st, w: .Fill, h: .Fill }) { mut v => v.decorative() }
+}
+
+priv fn permit(mut v: ui.View<Msg>, key: str, title: str, why: str, button: str, what: i32) {
+    let st = v.style(ui.Style { pad: ui.Insets { left: 18.0, top: 13.0, right: 14.0, bottom: 13.0 }, ..pane(PANE_ROUND) })
+    v.row(key, ui.Box { style: st, align: .Center, gap: 14.0 }) { mut v =>
+        symbol(mut v, "icon", "rectangle.dashed.badge.record", 19.0, INK)
+        v.col("words", ui.Box { gap: 2.0 }) { mut v =>
+            say(mut v, "title", title, 13.5, ui.FACE_SEMIBOLD, INK)
+            note(mut v, "why", why)
+        }
+        push_button(mut v, "allow", button, .Main, .Hug, .Allow { what })
+    }
+}
+
+/// When a recording was made, and how long it is.
+priv fn about(a: App, at: u64) -> str {
+    "${if at < a.dates.len() { a.dates[at] } else { "" }}  ·  ${vitrine.core.clock(a.entries[at].duration)}"
+}
+
+/// The newest recording, large, in its own light.
+priv fn newest(a: App, mut v: ui.View<Msg>, w: f32, h: f32) {
+    let e = a.entries[0]
+    v.row("newest", ui.Box { h: .Fixed(h), align: .Center, gap: 44.0 }) { mut v =>
+        v.stack("open", ui.Box { w: .Fixed(w), h: .Fixed(h) }) { mut v =>
+            v.on_click(.Open { path: e.path.clone() })
+            v.describe_click_label("Edit ${e.title}")
+            if a.cover_ready { lit_picture(mut v, "cover", SLOT_COVER, w, h, 16.0) }
+            else { let empty = v.style(ui.Style { bg: .Some(light(0.012)), radius: 16.0, squircle: true }); block(mut v, "empty", .Fill, .Fill, empty) }
+        }
+        v.col("words", ui.Box { gap: 0.0 }) { mut v =>
+            let t = v.style(ui.Style { font: ui.Font { letter_spacing: -0.6, line_height: 1.12, ..ui.Font.sized(32.0, ui.FACE_SEMIBOLD) }, color: .Some(c(INK)) })
+            v.text("title", e.title, t)
+            v.describe_heading()
+            gap(mut v, "g1", 8.0)
+            say(mut v, "when", about(a, 0), 13.5, ui.FACE_REGULAR, DIM)
+            gap(mut v, "g2", 24.0)
+            v.row("do", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                action(mut v, "edit", "Edit", "pencil", .Main, .Hug, .Open { path: e.path.clone() })
+                action(mut v, "find", "Show in Finder", "folder", .Plain, .Hug, .Find { path: e.path.clone() })
+                icon_button(mut v, "trash", "Move ${e.title} to the Trash", "trash", false, .Trash { path: e.path.clone() })
+            }
+        }
+    }
+}
+
+priv fn card(a: App, i: u64, mut v: ui.View<Msg>, w: f32) {
+    let at = a.page * PER_PAGE + i
+    let e = a.entries[at]
+    let ph = std.f32.round(w * 0.625)
+    v.stack("card$i", ui.Box { w: .Fixed(w) }) { mut v =>
+        let over = v.hover_within(v.scope_id())
+        v.col("open", ui.Box { w: .Fill }) { mut v =>
+            v.on_click(.Open { path: e.path.clone() })
+            v.stack("face", ui.Box { w: .Fixed(w), h: .Fixed(ph) }) { mut v =>
+                if a.cards_ready[i] { picture(mut v, "picture", card_slot(i), w, ph, 12.0) }
+                else { let empty = v.style(ui.Style { bg: .Some(light(0.012)), radius: 12.0, squircle: true }); block(mut v, "empty", .Fill, .Fill, empty) }
+                let edge = v.style(ui.Style { radius: 12.0, squircle: true, border_w: if over { 1.5 } else { 0.75 }, border: .Some(light(if over { 0.55 } else { 0.12 })), blocks_input: false })
+                v.col("rim", ui.Box { style: edge, w: .Fill, h: .Fill }) { mut v => v.decorative() }
+                v.col("length", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+                    v.decorative()
+                    let st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(BG, 0.78)), radius: 6.0, squircle: true })
+                    let n = v.style(digits(11.0, ui.FACE_MEDIUM, INK))
+                    v.row("chip", ui.Box { style: st, w: .Hug, pad: ui.Insets.xy(6.0, 2.5) }) { mut v => v.text_box("clock", vitrine.core.clock(e.duration), .Hug, .Hug, n) }
+                }
+            }
+            v.col("words", ui.Box { gap: 2.0, pad: ui.Insets { left: 2.0, top: 10.0, right: 2.0 } }) { mut v =>
+                let t = v.style(type_of(13.0, ui.FACE_MEDIUM, INK))
+                let d = v.style(type_of(12.0, ui.FACE_REGULAR, DIM))
+                v.text_box("title", e.title, .Fill, .Fixed(18.0), t)
+                v.text_box("when", if at < a.dates.len() { a.dates[at] } else { "" }, .Fill, .Fixed(16.0), d)
+            }
+        }
+        // It shows once the pointer is on the card, and VoiceOver finds it always.
+        let through = v.style(ui.Style { blocks_input: false, opacity: if over { 1.0 } else { 0.0 } })
+        v.row("over", ui.Box { style: through, w: .Fill, h: .Fixed(ph), justify: .End, pad: ui.Insets.all(8.0) }) { mut v =>
+            let st = ui.Style { bg: .Some(ui.Color.from_rgb(0x0B0B0D, 0.78)), hover_bg: .Some(ui.Color.from_rgb(0x2A2A2E, 0.96)), radius: 8.0, squircle: true }
+            face_button(mut v, "trash", "Move ${e.title} to the Trash", .Fixed(30.0), 28.0, st, .None, .Trash { path: e.path.clone() }) { mut v => symbol(mut v, "icon", "trash", 12.5, INK) }
+        }
+    }
+}
+
+/// The page before there is anything to show.
+priv fn welcome(a: App, mut v: ui.View<Msg>) {
+    v.col("welcome", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: std.f32.round(a.h * 0.095) } }) { mut v =>
+        let big = ui.Font { letter_spacing: -1.0, ..ui.Font.sized(40.0, ui.FACE_SEMIBOLD) }
+        let t = v.style(ui.Style { font: big, color: .Some(c(INK)) })
+        v.text_box("title", "Record your screen", .Hug, .Hug, t)
+        v.describe_heading()
+        gap(mut v, "g1", 8.0)
+        say(mut v, "about", "Zooms, a smooth pointer and a background are added for you.", 15.0, ui.FACE_REGULAR, DIM)
+        gap(mut v, "g2", 26.0)
+        v.row("go", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
+            if a.access.screen { action(mut v, "new", "New recording", "record.circle", .Main, .Hug, .NewRecording) }
+            else if a.access.reopen { push_button(mut v, "allow", "Reopen Vitrine", .Main, .Hug, .Allow { what: ASK_REOPEN }) }
+            else { push_button(mut v, "allow", "Allow screen recording", .Main, .Hug, .Allow { what: ASK_SCREEN }) }
+            push_button(mut v, "sample", if a.sampling { "Making the sample…" } else { "Try a sample" }, .Plain, .Hug, .Sample)
+        }
+        gap(mut v, "g3", 18.0)
+        let hint = if a.access.screen { "Or press ⌃⌥R anywhere" } else if a.access.reopen { "Screen recording is allowed. macOS applies it the next time Vitrine opens." } else { "Turn on Vitrine in System Settings, then come back here." }
+        say(mut v, "hint", hint, 12.5, ui.FACE_REGULAR, FAINT)
+    }
+}
+
+/// How many cards fit beside each other, and how wide they are.
+priv fn columns(w: f32) -> (u64, f32) {
+    let room = w - 2.0 * PAGE
+    let n = std.num.max(((room + 20.0) / (CARD_W + 20.0)).to_u64(), 1)
+    (n, std.f32.floor((room - 20.0 * (n - 1).to_f32()) / n.to_f32()))
+}
+
+/// The space at the sides of the page.
+priv const PAGE: f32 = 44.0
+
+/// The size of the newest recording's picture.
+priv fn cover_size(a: App) -> (f32, f32) {
+    let alone = a.entries.len() == 1
+    let h = vitrine.core.clamp((a.h * if alone { 0.50 } else { 0.40 }).to_f64(), 250.0, (((a.w - 2.0 * PAGE) * 0.60) / 1.6).to_f64()).to_f32()
+    (std.f32.round(h * 1.6), std.f32.round(h))
+}
+
+/// A picture placed by its middle, under everything else on the page.
+fn backdrop(mut v: ui.View<Msg>, key: str, slot: u32, x: f32, y: f32, w: f32, h: f32, opacity: f32) {
+    let st = v.style(ui.Style { blocks_input: false, opacity, group_opacity: true, clip_children: true })
+    v.stack(key, ui.Box { style: st, w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        // Held by its far corner, as it can begin before the window does.
+        v.row("at", ui.Box { w: .Fixed(x + w / 2.0), h: .Fixed(y + h / 2.0), justify: .End, align: .End }) { mut v =>
+            if ui.ExternalSlot.new(slot) is .Some(s) { v.image("image", ui.Size { w, h }, ui.ImageId.external(s)) }
+        }
+    }
+}
+
+priv const ASK_H: f32 = 78.0
+
+/// The title bar. The page scrolls under it, and goes dark there.
+priv fn library_top(mut v: ui.View<Msg>) {
+    let shade = ui.Gradient { from: ui.Color.from_rgb(BG, 0.94), to: ui.Color.from_rgb(BG, 0.0), vertical: true }
+    let under = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(shade) })
+    v.col("shade", ui.Box { style: under, w: .Fill, h: .Fixed(TOP + 12.0) }) { mut v => v.decorative() }
+    let st = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.row("top", ui.Box { style: st, w: .Fill, h: .Fixed(TOP), align: .Center, gap: 8.0, pad: ui.Insets { left: 100.0, right: 14.0 } }) { mut v =>
+        logo(mut v, "logo", 15.0, INK)
+        say(mut v, "name", "Vitrine", 14.0, ui.FACE_SEMIBOLD, INK)
+        v.space()
+        action(mut v, "new", "New recording", "record.circle", .Main, .Hug, .NewRecording)
+    }
+}
+
+fn draw_library(a: App, mut v: ui.View<Msg>) {
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewRecording)
+    v.key(.Char { ch: 'o' }, ui.Mods { cmd: true }, .OpenOther)
+    if a.entries.is_empty() {
+        let w = std.f32.min(a.w, a.h * 1.32)
+        if a.art_ready { backdrop(mut v, "art", SLOT_ART, a.w / 2.0, a.h * 0.355, w, w * 0.625, 1.0) }
+        welcome(a, mut v)
+        return
+    }
+    let first = a.page == 0
+    let ask = if a.access.screen { 0.0f32 } else { ASK_H }
+    let (cw, ch) = cover_size(a)
+    // The only recording sits in the middle of the window.
+    let lead = if a.entries.len() == 1 { std.f32.max((a.h - TOP - ask - ch) * 0.42, 16.0) } else { 16.0 }
+    v.scroll("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.stack("layers", ui.Box { w: .Fill }) { mut v =>
+            if first && a.cover_ready { backdrop(mut v, "glow", SLOT_COVER_GLOW, PAGE + cw / 2.0, TOP + ask + lead + ch / 2.0, cw / GLOW_W, ch / GLOW_H, 0.34) }
+            v.col("all", ui.Box { w: .Fill, pad: ui.Insets { left: PAGE, top: TOP, right: PAGE, bottom: 36.0 } }) { mut v =>
+                if ask > 0.0 {
+                    v.col("ask", ui.Box { h: .Fixed(ASK_H), pad: ui.Insets { top: 4.0 } }) { mut v =>
+                        if a.access.reopen { permit(mut v, "screen", "Screen recording is allowed", "macOS applies it the next time Vitrine opens.", "Reopen Vitrine", ASK_REOPEN) }
+                        else { permit(mut v, "screen", "Let Vitrine record the screen", "Turn on Vitrine in System Settings, then come back here.", "Allow", ASK_SCREEN) }
+                    }
+                }
+                gap(mut v, "lead", if first { lead } else { 8.0 })
+                if first { newest(a, mut v, cw, ch) }
+                let skip: u64 = if first { 1 } else { 0 }
+                let count = std.num.min(a.entries.len() - a.page * PER_PAGE, PER_PAGE)
+                if count > skip {
+                    if first { gap(mut v, "g1", 52.0) }
+                    heading(mut v, "title", if first { "Earlier recordings" } else { "Recordings" }, 17.0)
+                    gap(mut v, "g2", 16.0)
+                    let (n, w) = columns(a.w)
+                    v.col("grid", ui.Box { gap: 28.0 }) { mut v =>
+                        for r in 0..(count - skip + n - 1) / n {
+                            v.row_ix(r, ui.Box { gap: 20.0 }) { mut v =>
+                                for i in skip + r * n..std.num.min(skip + (r + 1) * n, count) { card(a, i, mut v, w) }
+                            }
+                        }
+                    }
+                }
+                if a.entries.len() > PER_PAGE {
+                    gap(mut v, "g3", 28.0)
+                    v.row("pages", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                        if a.page > 0 { push_button(mut v, "newer", "Newer", .Plain, .Hug, .TurnPage { by: -1 }) }
+                        if (a.page + 1) * PER_PAGE < a.entries.len() { push_button(mut v, "older", "Older", .Plain, .Hug, .TurnPage { by: 1 }) }
+                    }
+                }
+            }
+        }
+    }
+    library_top(mut v)
+}
+
+/// A short message over the bottom of the window.
+fn draw_note(a: App, mut v: ui.View<Msg>) {
+    if a.note.is_empty() { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.col("notes", ui.Box { style: over, w: .Fill, h: .Fill, align: .Center, justify: .End, pad: ui.Insets { bottom: 22.0 } }) { mut v =>
+        let st = v.style(ui.Style { pad: ui.Insets.xy(18.0, 11.0), fade_enter: true, fade_exit: true, enter_dy: 10.0, ..floating(14.0) })
+        v.row("note", ui.Box { style: st, w: .Hug, max_w: 560.0 }) { mut v =>
+            v.on_click(.Dismiss)
+            v.describe_live_polite()
+            let t = v.style(type_of(13.0, ui.FACE_MEDIUM, INK))
+            v.text_box("text", a.note, .Hug, .Hug, t)
+        }
+    }
+}

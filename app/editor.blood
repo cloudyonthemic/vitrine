@@ -1,0 +1,223 @@
+/// The editor: the preview with its controls, the panel beside it, the timeline and the export sheet.
+namespace vitrine
+
+priv fn top(a: App, mut v: ui.View<Msg>) {
+    v.row("top", ui.Box { h: .Fixed(TOP), align: .Center, gap: 4.0, pad: ui.Insets { left: 98.0, right: 14.0 } }) { mut v =>
+        icon_button(mut v, "back", "Back to your recordings", "chevron.left", false, .Back)
+        let st = v.style(ui.Style { radius: ROUND, squircle: true, pad: ui.Insets.xy(9.0, 5.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(light(0.02)), focus_for: v.scope_id().child("title"), ..type_of(14.0, ui.FACE_SEMIBOLD, INK) })
+        v.field("title", "Name of the recording", a.ed.info.title, ui.FieldSpec { w: .Fixed(360.0), h: .Fixed(30.0), style: st }) { move t => .Rename { title: move t } }
+        v.space()
+        icon_button(mut v, "undo", "Undo", "arrow.uturn.backward", false, .Undo)
+        icon_button(mut v, "redo", "Redo", "arrow.uturn.forward", false, .Redo)
+        gap(mut v, "g", 8.0)
+        action(mut v, "export", "Export", "square.and.arrow.up", .Main, .Hug, .Sheet { on: true })
+    }
+}
+
+priv fn tools(a: App, mut v: ui.View<Msg>) {
+    v.stack("tools", ui.Box { h: .Fixed(TOOLS), pad: ui.Insets { left: MARGIN, right: MARGIN } }) { mut v =>
+        v.row("sides", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            action(mut v, "split", "Split", "scissors", .Plain, .Hug, .Split)
+            action(mut v, "zoom", "Zoom", "plus.magnifyingglass", .Plain, .Hug, .AddZoom)
+            if a.ed.sel is .Some(_) { icon_button(mut v, "delete", "Delete", "trash", false, .Delete) }
+            v.space()
+            icon_button(mut v, "out", "Show more of the timeline", "minus", false, .Magnify { by: 0.6 })
+            icon_button(mut v, "in", "Show less of the timeline", "plus", false, .Magnify { by: 1.7 })
+        }
+        let through = v.style(ui.Style { blocks_input: false })
+        v.row("middle", ui.Box { style: through, w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
+            let now = v.style(ui.Style { text_align: .Some(.Right), ..digits(13.0, ui.FACE_MEDIUM, INK) })
+            v.text_box("now", vitrine.core.fine_clock(a.ed.t), .Fixed(64.0), .Hug, now)
+            icon_button(mut v, "start", "Go to the start", "backward.end.fill", false, .Seek { t: 0.0 })
+            let st = ui.Style { corners: .Circle, bg: .Some(c(LIT)), hover_bg: .Some(c(0xFFFFFF)), pressed_bg: .Some(c(0xD4D4D9)) }
+            face_button(mut v, "play", if a.ed.playing { "Pause" } else { "Play" }, .Fixed(38.0), 38.0, st, .None, .PlayPause) { mut v =>
+                // A triangle looks centred a little to the right of its middle.
+                if !a.ed.playing { gap(mut v, "nudge", 2.0) }
+                symbol(mut v, "icon", if a.ed.playing { "pause.fill" } else { "play.fill" }, 15.0, LIT_INK)
+            }
+            icon_button(mut v, "end", "Go to the end", "forward.end.fill", false, .Seek { t: a.ed.edit.length() })
+            let all = v.style(digits(13.0, ui.FACE_REGULAR, DIM))
+            v.text_box("all", vitrine.core.fine_clock(a.ed.edit.length()), .Fixed(64.0), .Hug, all)
+        }
+    }
+}
+
+priv fn preview(a: App, mut v: ui.View<Msg>) {
+    v.col("preview", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        if !a.ed.shown { logo(mut v, "logo", 44.0, 0x4A4A50); return }
+        let (w, h) = a.frame_size()
+        lit_picture(mut v, "frame", SLOT_FRAME, w, h, 12.0)
+        v.on_click(.PlayPause)
+        v.describe_image("The video at ${vitrine.core.clock(a.ed.t)}")
+    }
+}
+
+/// The light of the video on the glass around it.
+priv fn spill(a: App, mut v: ui.View<Msg>) {
+    if !a.ed.shown { return }
+    let (w, h) = a.frame_size()
+    let y = TOP + (a.h - TOP - TOOLS - a.timeline_h()) / 2.0
+    backdrop(mut v, "spill", SLOT_GLOW, (a.w - SIDE) / 2.0, y, w / GLOW_W, h / GLOW_H, 0.29)
+}
+
+priv const FORMATS: [str; 4] = ["mp4", "hevc", "prores", "gif"]
+priv const HEIGHTS: [u64; 4] = [720, 1080, 1440, 2160]
+priv const SHEET_W: f32 = 480.0
+priv const CHOICE_W: f32 = 340.0
+
+/// A named row of the export sheet.
+priv fn choice(mut v: ui.View<Msg>, key: str, label: str, labels: [str], at: u64, pick: u64 -> Msg) {
+    v.row(key, ui.Box { h: .Fixed(ROW), align: .Center }) { mut v =>
+        say(mut v, "label", label, 13.0, ui.FACE_REGULAR, DIM)
+        v.space()
+        segments(mut v, "of", labels, at, CHOICE_W, pick)
+    }
+}
+
+/// The size of the exported video in pixels.
+priv fn export_size(a: App) -> (u64, u64) {
+    let short = if a.cfg.format == "gif" { 480.0 } else { a.cfg.height.to_f64() }
+    let ratio = a.ed.aspect.to_f64()
+    let (w, h) = if ratio >= 1.0 { (short * ratio, short) } else { (short, short / ratio) }
+    ((std.f64.round(w / 2.0) * 2.0).to_u64(), (std.f64.round(h / 2.0) * 2.0).to_u64())
+}
+
+/// What the file will be like, in a line.
+priv fn export_note(a: App) -> str {
+    let (w, h) = export_size(a)
+    let what = match a.cfg.format {
+        "hevc" => "Half the size of MP4, for newer devices"
+        "prores" => "Large and at full quality, for more editing"
+        "gif" => "A loop with no sound. Best under 20 seconds"
+        _ => "Plays everywhere"
+    }
+    "$w × $h  ·  $what"
+}
+
+priv fn sheet_head(a: App, mut v: ui.View<Msg>, title: str, more: str) {
+    v.row("head", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+        let h: f32 = 64.0
+        let w = std.f32.min(std.f32.round(h * a.ed.aspect), 114.0)
+        v.stack("still", ui.Box { w: .Fixed(w), h: .Fixed(std.f32.round(w / a.ed.aspect)) }) { mut v =>
+            v.decorative()
+            picture(mut v, "picture", SLOT_FRAME, w, std.f32.round(w / a.ed.aspect), 8.0)
+            rim(mut v, 8.0)
+        }
+        v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+            heading(mut v, "title", title, 20.0)
+            let st = v.style(type_of(13.0, ui.FACE_REGULAR, DIM))
+            v.text_box("more", more, .Fill, .Fixed(18.0), st)
+        }
+    }
+}
+
+priv fn sheet(a: App, mut v: ui.View<Msg>) {
+    let dim = v.style(ui.Style { overlay: true, bg: .Some(shade(0.46)), fade_enter: true, fade_exit: true })
+    v.stack("cover", ui.Box { style: dim, w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Sheet { on: false })
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { style: clear, w: .Fill, h: .Fill })
+        v.on_click(.Sheet { on: false })
+        v.decorative()
+        let through = v.style(ui.Style { blocks_input: false })
+        v.col("center", ui.Box { style: through, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let st = v.style(ui.Style { pad: ui.Insets.all(24.0), fade_enter: true, enter_dy: 12.0, ..floating(24.0) })
+            v.col("sheet", ui.Box { style: st, w: .Fixed(SHEET_W), gap: 10.0 }) { mut v =>
+                v.describe_dialog()
+                match a.ed.job {
+                    .Running { done } => {
+                        sheet_head(a, mut v, "Exporting", a.ed.info.title)
+                        gap(mut v, "g1", 8.0)
+                        let r = v.spring("done", done.to_f32(), motion.REFLOW)
+                        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(shade(SUNK)) })
+                        let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(c(LIT)) })
+                        v.row("track", ui.Box { style: track, h: .Fixed(8.0) }) { mut v => block(mut v, "fill", .Fixed(std.f32.max((SHEET_W - 48.0) * r, 8.0)), .Fill, fill) }
+                        gap(mut v, "g2", 4.0)
+                        v.row("buttons", ui.Box { align: .Center }) { mut v =>
+                            let n = v.style(digits(13.0, ui.FACE_MEDIUM, DIM))
+                            v.text_box("percent", vitrine.core.percent(done), .Hug, .Hug, n)
+                            v.space()
+                            push_button(mut v, "cancel", "Cancel", .Plain, .Hug, .CancelExport)
+                        }
+                    }
+                    .Done { path } => {
+                        sheet_head(a, mut v, "Your video is ready", std.path.file_name(path) ?? path)
+                        gap(mut v, "g1", 12.0)
+                        v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
+                            action(mut v, "copy", "Copy file", "doc.on.doc", .Plain, .Hug, .CopyFile)
+                            action(mut v, "show", "Show in Finder", "folder", .Plain, .Hug, .Reveal)
+                            v.space()
+                            push_button(mut v, "done", "Done", .Main, .Hug, .Sheet { on: false })
+                        }
+                    }
+                    _ => {
+                        sheet_head(a, mut v, "Export", "${a.ed.info.title}  ·  ${vitrine.core.clock(a.ed.edit.length())}")
+                        gap(mut v, "g1", 8.0)
+                        choice(mut v, "format", "Format", ["MP4", "HEVC", "ProRes", "GIF"], place(FORMATS, a.cfg.format)) { i => .Format { format: FORMATS[i].clone() } }
+                        let at = HEIGHTS.len()
+                        for i in 0..HEIGHTS.len() { if HEIGHTS[i] == a.cfg.height { at = i } }
+                        if a.cfg.format != "gif" {
+                            choice(mut v, "height", "Size", ["720p", "1080p", "1440p", "4K"], at) { i => .Height { height: HEIGHTS[i] } }
+                            choice(mut v, "fps", "Frame rate", ["30 fps", "60 fps"], if a.cfg.fps == 60 { 1 } else { 0 }) { i => .ExportFps { fps: if i == 1 { 60 } else { 30 } } }
+                        }
+                        if a.ed.job is .Failed { why } { let bad = v.style(type_of(13.0, ui.FACE_MEDIUM, RECORD)); v.text("why", why, bad) }
+                        gap(mut v, "g2", 6.0)
+                        note(mut v, "what", export_note(a))
+                        gap(mut v, "g3", 6.0)
+                        v.row("buttons", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+                            push_button(mut v, "cancel", "Cancel", .Plain, .Hug, .Sheet { on: false })
+                            action(mut v, "export", "Export", "square.and.arrow.up", .Main, .Hug, .Export)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn shortcuts(mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Space, none, .PlayPause)
+    v.key(.Char { ch: 's' }, none, .Split)
+    v.key(.Char { ch: 'z' }, none, .AddZoom)
+    v.key(.Backspace, none, .Delete)
+    v.key(.Delete, none, .Delete)
+    v.key(.Escape, none, .Select { at: .None })
+    v.key(.Left, none, .Step { by: -1.0 / 60.0 })
+    v.key(.Right, none, .Step { by: 1.0 / 60.0 })
+    v.key(.Left, ui.Mods { shift: true }, .Step { by: -1.0 })
+    v.key(.Right, ui.Mods { shift: true }, .Step { by: 1.0 })
+    v.key(.Home, none, .Seek { t: 0.0 })
+    v.key(.End, none, .Seek { t: 1.0e9 })
+    v.key(.Char { ch: 'z' }, cmd, .Undo)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Char { ch: 'e' }, cmd, .Sheet { on: true })
+    v.key(.Char { ch: '=' }, cmd, .Magnify { by: 1.7 })
+    v.key(.Char { ch: '-' }, cmd, .Magnify { by: 0.6 })
+}
+
+fn draw_editor(a: App, mut v: ui.View<Msg>) {
+    spill(a, mut v)
+    v.col("editor", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if !a.ed.sheet { shortcuts(mut v) }
+        top(a, mut v)
+        v.row("upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("left", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                preview(a, mut v)
+                tools(a, mut v)
+            }
+            draw_inspector(a, mut v)
+        }
+        draw_timeline(a, mut v)
+    }
+    if a.ed.sheet { sheet(a, mut v) }
+}
+
+fn draw_main(a: App, mut v: ui.View<Msg>) {
+    let root = v.style(ui.Style { bg: .Some(smoke(a.main_glass)) })
+    v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        if a.editing { draw_editor(a, mut v) } else { draw_library(a, mut v) }
+        draw_note(a, mut v)
+    }
+}

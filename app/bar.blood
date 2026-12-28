@@ -1,0 +1,168 @@
+/// The recording bar at the bottom of the screen: choosing what to record, the countdown, and the
+/// controls while recording. It is never in the recording itself.
+namespace vitrine
+
+/// The bar's height while choosing, and once it's recording.
+priv const BAR_H: f32 = 76.0
+priv const LIVE_H: f32 = 56.0
+/// How round the bar is. Its window is cut to the same shape.
+const BAR_ROUND: f32 = 22.0
+priv const ITEM_H: f32 = 34.0
+priv const TILE_H: f32 = 58.0
+
+/// The entries of the open menu: what it says, whether it's on, and what it does.
+priv struct Item { label: str, on: bool, msg: Msg }
+
+priv fn items(a: App) -> Vec<Item> {
+    let out: Vec<Item> = []
+    match a.menu {
+        .Some(.Camera) => {
+            out.push(Item { label: "No camera", on: a.cfg.camera.is_empty(), msg: .UseCamera { id: "" } })
+            for d in a.sources.cameras { out.push(Item { label: d.name.clone(), on: d.id == a.cfg.camera, msg: .UseCamera { id: d.id.clone() } }) }
+        }
+        .Some(.Mic) => {
+            out.push(Item { label: "No microphone", on: a.cfg.mic.is_empty(), msg: .UseMic { id: "" } })
+            for d in a.sources.mics { out.push(Item { label: d.name.clone(), on: d.id == a.cfg.mic, msg: .UseMic { id: d.id.clone() } }) }
+        }
+        .Some(.More) => {
+            out.push(Item { label: "Count down from 3", on: a.cfg.countdown, msg: .Countdown })
+            out.push(Item { label: "Record keyboard shortcuts", on: a.cfg.shortcuts, msg: .Shortcuts })
+            out.push(Item { label: "60 frames a second", on: a.cfg.record_fps == 60, msg: .RecordFps { fps: if a.cfg.record_fps == 60 { 30 } else { 60 } } })
+        }
+        .Some(.Phones) => for i in 0..a.sources.phones.len() {
+            out.push(Item { label: a.sources.phones[i].name.clone(), on: false, msg: .RecordPhone { i } })
+        }
+        .None => {}
+    }
+    out
+}
+
+priv fn hint(a: App) -> str {
+    if a.menu == .Some(.Phones) && a.sources.phones.is_empty() { "Connect an iPhone or iPad with a cable, unlock it and tap Trust." }
+    else if a.menu == .Some(.Camera) && a.access.camera == 1 { "Camera access is off. Choosing one opens System Settings." }
+    else if a.menu == .Some(.Mic) && a.access.mic == 1 { "Microphone access is off. Choosing one opens System Settings." }
+    else if a.menu == .Some(.More) && a.cfg.shortcuts && !a.access.keys { "Shortcuts need Input Monitoring, in System Settings." }
+    else { "" }
+}
+
+priv fn menu_h(a: App) -> f32 {
+    if a.menu is .None { return 0.0 }
+    items(a).len().to_f32() * ITEM_H + 14.0 + if hint(a).is_empty() { 0.0 } else { 34.0 }
+}
+
+pub fn bar_size(a: App) -> ui.app.Size {
+    match a.phase {
+        .Count | .Starting => ui.app.Size { w: 372.0, h: BAR_H }
+        .Live | .Paused => ui.app.Size { w: 286.0, h: LIVE_H }
+        .Saving => ui.app.Size { w: 160.0, h: LIVE_H }
+        _ => ui.app.Size { w: 626.0, h: BAR_H + if a.menu is .None { 0.0 } else { menu_h(a) + 1.0 } }
+    }
+}
+
+pub fn bar_visible(a: App) -> bool { !(a.phase is .Rest || a.phase is .Picking) }
+
+/// A symbol over its name.
+priv fn tile(mut v: ui.View<Msg>, key: str, says: str, label: str, icon: str, w: f32, on: bool, faint: bool, move msg: Msg) {
+    let ink = if faint { FAINT } else { INK }
+    face_button(mut v, key, says, .Fixed(w), TILE_H, quiet(on, 14.0), .None, move msg) { mut v =>
+        v.col("tile", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 5.0 }) { mut v =>
+            symbol(mut v, "icon", icon, 19.0, ink)
+            say(mut v, "label", label, 11.5, ui.FACE_MEDIUM, if faint { FAINT } else { INK })
+        }
+    }
+}
+
+/// A device: bright when it will be recorded, faint and struck through when it won't.
+priv fn device(mut v: ui.View<Msg>, key: str, says: str, label: str, icon: str, on: bool, open: bool, move msg: Msg) {
+    tile(mut v, key, if on { "$says, on" } else { "$says, off" }, label, if on { icon } else { "$icon.slash" }, 62.0, open, !on, move msg)
+}
+
+priv fn divider(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(light(0.06)) })
+    block(mut v, key, .Fixed(1.0), .Fixed(34.0), st)
+}
+
+priv fn ready(a: App, mut v: ui.View<Msg>) {
+    icon_button(mut v, "close", "Close", "xmark", false, .CloseBar)
+    divider(mut v, "d0")
+    tile(mut v, "display", "Record: Display", "Display", "display", 72.0, false, false, .Record { kind: "display" })
+    tile(mut v, "window", "Record: Window", "Window", "macwindow", 72.0, false, false, .Record { kind: "window" })
+    tile(mut v, "area", "Record: Area", "Area", "rectangle.dashed", 72.0, false, false, .Record { kind: "area" })
+    tile(mut v, "phone", "Record: iPhone", "iPhone", "iphone", 72.0, a.menu == .Some(.Phones), false, .Show { menu: .Phones })
+    divider(mut v, "d1")
+    device(mut v, "camera", "Camera", "Camera", "video", !a.cfg.camera.is_empty(), a.menu == .Some(.Camera), .Show { menu: .Camera })
+    device(mut v, "mic", "Microphone", "Mic", "mic", !a.cfg.mic.is_empty(), a.menu == .Some(.Mic), .Show { menu: .Mic })
+    device(mut v, "system", "Sound of the Mac", "Sound", "speaker.wave.2", a.cfg.system, false, .SystemSound)
+    divider(mut v, "d2")
+    icon_button(mut v, "more", "Options", "slider.horizontal.3", a.menu == .Some(.More), .Show { menu: .More })
+}
+
+fn draw_bar(a: App, mut v: ui.View<Msg>) {
+    // Over real glass this only adds smoke, so that the words stay readable, and the lit rim.
+    let tint = ui.Color.from_rgb(0x121214, if a.bar_glass { 0.80 } else { 0.97 })
+    let shell = v.style(ui.Style { bg: .Some(tint), ..pane(BAR_ROUND) })
+    v.col("root", ui.Box { style: shell, w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .CloseBar)
+        if a.phase is .Ready && a.menu is .Some(_) {
+            v.col("menu", ui.Box { h: .Fixed(menu_h(a)), pad: ui.Insets { left: 9.0, top: 9.0, right: 9.0, bottom: 5.0 } }) { mut v =>
+                let all = items(a)
+                for i in 0..all.len() {
+                    let st = v.style(ui.Style { radius: 11.0, squircle: true, hover_bg: .Some(light(RAISED)), pad: ui.Insets.xy(12.0, 0.0) })
+                    v.row_ix(i, ui.Box { style: st, h: .Fixed(ITEM_H), align: .Center, gap: 8.0 }) { mut v =>
+                        v.on_click(all[i].msg.clone())
+                        v.describe_click_label(all[i].label)
+                        v.describe_radio(all[i].on)
+                        say(mut v, "label", all[i].label, 13.0, ui.FACE_REGULAR, INK)
+                        v.space()
+                        if all[i].on { symbol(mut v, "on", "checkmark", 12.0, INK) }
+                    }
+                }
+                if !hint(a).is_empty() {
+                    v.col("hint", ui.Box { pad: ui.Insets.xy(12.0, 6.0) }) { mut v => note(mut v, "text", hint(a)) }
+                }
+            }
+        }
+        if a.phase is .Ready && a.menu is .Some(_) { v.col("rule", ui.Box { pad: ui.Insets.xy(16.0, 0.0) }) { mut v => hairline(mut v, "line") } }
+        let high = match a.phase { .Live | .Paused | .Saving => LIVE_H, _ => BAR_H }
+        v.row("bar", ui.Box { h: .Fixed(high), align: .Center, justify: .Center, gap: 4.0, pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
+            match a.phase {
+                .Count | .Starting => {
+                    gap(mut v, "gap1", 4.0)
+                    let ring = v.style(ui.Style { corners: .Circle, border_w: 2.0, border: .Some(light(0.16)) })
+                    v.row("ring", ui.Box { style: ring, w: .Fixed(46.0), h: .Fixed(46.0), align: .Center, justify: .Center }) { mut v =>
+                        let st = v.style(digits(22.0, ui.FACE_SEMIBOLD, INK))
+                        v.text_box("n", if a.phase is .Count { "${a.count}" } else { "…" }, .Hug, .Hug, st)
+                    }
+                    gap(mut v, "gap2", 8.0)
+                    v.col("words", ui.Box { w: .Fixed(150.0), gap: 1.0 }) { mut v =>
+                        say(mut v, "what", "Get ready", 13.5, ui.FACE_SEMIBOLD, INK)
+                        say(mut v, "name", if a.target.name.is_empty() { "Recording soon" } else { short_name(a.target.name) }, 12.5, ui.FACE_REGULAR, DIM)
+                    }
+                    v.space()
+                    if a.phase is .Count {
+                        push_button(mut v, "now", "Start now", .Main, .Hug, .StartNow)
+                        icon_button(mut v, "cancel", "Cancel", "xmark", false, .CloseBar)
+                    }
+                }
+                .Live | .Paused => {
+                    let on = a.phase is .Live
+                    let dot = v.style(ui.Style { corners: .Circle, bg: .Some(c(if on { RECORD } else { DIM })) })
+                    gap(mut v, "gap3", 6.0)
+                    block(mut v, "dot", .Fixed(10.0), .Fixed(10.0), dot)
+                    gap(mut v, "gap4", 5.0)
+                    let st = v.style(ui.Style { font: ui.Font { tabular_digits: true, ..ui.Font.sized(16.0, ui.FACE_SEMIBOLD) }, color: .Some(c(if on { INK } else { DIM })) })
+                    v.text_box("time", vitrine.core.clock(a.elapsed.to_f64() / 1000.0), .Hug, .Hug, st)
+                    v.space()
+                    icon_button(mut v, "pause", if on { "Pause" } else { "Resume" }, if on { "pause.fill" } else { "play.fill" }, false, .Pause)
+                    icon_button(mut v, "discard", "Discard this recording", "trash", false, .Discard)
+                    gap(mut v, "gap5", 2.0)
+                    action(mut v, "stop", "Stop", "stop.fill", .Stop, .Hug, .Stop)
+                }
+                .Saving => { v.space(); say(mut v, "saving", "Saving…", 13.0, ui.FACE_MEDIUM, INK); v.space() }
+                _ => ready(a, mut v)
+            }
+        }
+    }
+}
+
+priv fn short_name(s: str) -> str { if s.char_count() > 16 { "${s[0..s.floor_char_boundary(15)]}…" } else { s.clone() } }

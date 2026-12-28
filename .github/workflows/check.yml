@@ -1,0 +1,21 @@
+name: Check
+on:
+  push:
+    branches: [main]
+    paths-ignore: [site/**, docs/**, "*.md"]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Blood
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.25
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - run: ./build.sh
+      - run: blood check
+      - run: blood test

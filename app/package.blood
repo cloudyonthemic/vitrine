@@ -1,0 +1,22 @@
+/// The Mac app: windows and state in Blood, over the recording and drawing engine in `engine/`.
+/// `build.sh` compiles the engine to `vendor/lib/libVitrineKit.a` before `blood build`.
+Package {
+    name: "vitrine"
+    entry: "vitrine.main"
+    deps: [
+        Dep { name: "vitrine.core" }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["vt_*"]
+        macos: Link {
+            libs: ["VitrineKit"]
+            lib_dirs: ["vendor/lib"]
+            ld_flags: ["-L/usr/lib/swift"]
+            frameworks: ["Accelerate", "AppKit", "AudioToolbox", "AVFoundation", "Carbon", "CoreAudio", "CoreGraphics", "CoreImage", "CoreMedia", "CoreMediaIO", "CoreText", "CoreVideo", "ImageIO", "Metal", "QuartzCore", "ScreenCaptureKit", "Speech", "UniformTypeIdentifiers", "Vision"]
+        }
+    }
+}

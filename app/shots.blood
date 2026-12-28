@@ -1,0 +1,161 @@
+/// `blood run vitrine.shots.main -- LIBRARY OUT` draws every page offscreen from the recordings in
+/// `LIBRARY`, as raw BGRA files named `NAME_WIDTHxHEIGHT.bgra`. `ffmpeg -f rawvideo -pix_fmt bgra
+/// -s WxH -i FILE OUT.png` converts one. The window's glass comes out clear, with premultiplied alpha. LIBRARY needs at least one recording, and is written to.
+namespace vitrine.shots
+
+/// Lets the engine work for `ms`, and passes on what it says.
+priv fn wait(mut a: vitrine.App, ms: i64) needs { vitrine.Engine, std.sys.Fs, std.sys.Clock, ui.WindowHost } {
+    let from = vitrine.Engine.now_ms()
+    let cmds = ui.Cmds.new<vitrine.Msg>()
+    while vitrine.Engine.now_ms() - from < ms {
+        vitrine.Engine.turn()
+        vitrine.update(mut a, .Native, mut cmds)
+        std.sys.Clock.sleep(std.time.millis(4))
+    }
+}
+
+priv fn hang(mut w: ui.Window, slot: u32, picture: u64) needs { ui.WindowHost, ui.MacUnsafeHost } {
+    if picture == 0 { return }
+    if ui.ExternalSlot.new(slot) is .Some(s) { let _ = w.bind_external(s, .PixelBuffer, picture, true) }
+}
+
+priv fn shot(dir: str, name: str, mut a: vitrine.App, w: f32, h: f32, draw: |vitrine.App, mut ui.View<vitrine.Msg>| -> ())
+    needs { vitrine.Engine, ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    a.w = w
+    a.h = h
+    let win = ui.Window.open(w, h, name, .Dark, .Headless { scale: .Retina2x })
+    defer win.close()
+    if a.editing {
+        let (p, aspect) = vitrine.Engine.frame()
+        hang(mut win, vitrine.SLOT_FRAME, p)
+        a.ed.shown = p != 0
+        a.ed.aspect = aspect
+        hang(mut win, vitrine.SLOT_GLOW, vitrine.Engine.glow(vitrine.GLOW_W, vitrine.GLOW_H))
+        a.ed.film = [-1; 44]
+        for _ in 0..12u64 {
+            while a.next_film() is .Some((slot, p)) { hang(mut win, slot, p) }
+            wait(mut a, 60)
+        }
+        hang(mut win, vitrine.SLOT_STILL, vitrine.Engine.still_frame())
+        for i in 0..a.papers.len() { hang(mut win, vitrine.SLOT_PAPER + i.to_u32(), vitrine.Engine.swatch(i)) }
+    } else {
+        for i in 0..std.num.min(a.entries.len(), vitrine.PER_PAGE) {
+            let p = vitrine.Engine.thumb(a.entries[i].path)
+            a.cards_ready[i] = p != 0
+            hang(mut win, vitrine.card_slot(i), p)
+        }
+        if a.entries.is_empty() { let p = vitrine.Engine.art("welcome.png"); a.art_ready = p != 0; hang(mut win, vitrine.SLOT_ART, p) } else {
+            let p = vitrine.Engine.cover(a.entries[0].path)
+            a.cover_ready = p != 0
+            hang(mut win, vitrine.SLOT_COVER, p)
+            hang(mut win, vitrine.SLOT_COVER_GLOW, vitrine.Engine.card_glow(a.entries[0].path, vitrine.GLOW_W, vitrine.GLOW_H))
+        }
+    }
+    let scene = ui.Scene.open<vitrine.Msg>(8192, w, h)
+    scene.prefer(.Instant)
+    for _ in 0..3u64 {
+        scene.invalidate()
+        let kind = scene.step_host_with(a, mut win, draw)
+        let _ = win.present_offscreen(mut scene, kind, false)
+    }
+    let px = win.pixel_size()
+    let raw = std.bytes.Bytes.zeroed(px.byte_len())
+    { let dst: [u8] = raw.slice_mut(0, px.byte_len()); let _ = win.read_pixels(mut dst) }
+    std.sys.Fs.write(std.path.join(dir, "${name}_${px.w}x${px.h}.bgra"), raw.into_vec())?
+}
+
+priv fn send(mut a: vitrine.App, move msg: vitrine.Msg) needs { vitrine.Engine, std.sys.Fs } {
+    let cmds = ui.Cmds.new<vitrine.Msg>()
+    vitrine.update(mut a, move msg, mut cmds)
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, vitrine.EngineSys, vitrine.Engine.Live } {
+        let args = std.os.args()
+        let dir = args[1].clone()
+        vitrine.Engine.set_folder(args[0])
+        let a = vitrine.App {}
+        let _ = vitrine.Engine.start(false)
+        a.papers = vitrine.Engine.papers()
+        // The pictures keep the window's glass clear, to be laid over a blurred backdrop.
+        a.main_glass = true
+        a.bar_glass = true
+        a.access = vitrine.Access { screen: true, camera: 2, mic: 2, keys: true }
+        shot(dir, "welcome", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.refresh()
+        for _ in 0..20u64 { if a.entries.len() > 0 && vitrine.Engine.thumb(a.entries[0].path) == 0 { wait(mut a, 250) } }
+        if a.entries.len() > 1 {
+            // A full library only shows its own page.
+            for e in a.entries { let _ = vitrine.Engine.thumb(e.path) }
+            wait(mut a, 5000)
+            shot(dir, "library", mut a, 1280.0, 820.0, vitrine.draw_main)?
+            shot(dir, "library_small", mut a, 1040.0, 700.0, vitrine.draw_main)?
+            shot(dir, "library_tall", mut a, 1440.0, 1100.0, vitrine.draw_main)?
+            vitrine.Engine.close()
+            return
+        }
+        shot(dir, "library", mut a, 1280.0, 820.0, vitrine.draw_main)?
+
+        send(mut a, .Open { path: a.entries[0].path.clone() })
+        wait(mut a, 2500)
+        send(mut a, .Seek { t: 5.2 })
+        wait(mut a, 600)
+        shot(dir, "editor", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        send(mut a, .Turn { tab: .Cursor })
+        shot(dir, "cursor", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        send(mut a, .Turn { tab: .Camera })
+        shot(dir, "camera", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        send(mut a, .Turn { tab: .Audio })
+        shot(dir, "audio", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        send(mut a, .Turn { tab: .Words })
+        shot(dir, "words_none", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        if a.ed.words.is_empty() && a.ed.info.has_mic { send(mut a, .Transcribe); wait(mut a, 12000) }
+        if a.ed.words.len() > 6 { send(mut a, .Word { i: 2, reach: false }); send(mut a, .Flip { field: .Captions }) }
+        wait(mut a, 600)
+        shot(dir, "words", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        if a.ed.edit.zooms.len() > 0 {
+            send(mut a, .Select { at: .Some(vitrine.Sel { track: .Zoom, i: 0 }) })
+            wait(mut a, 500)
+            shot(dir, "zoom", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        }
+        send(mut a, .Seek { t: 9.0 })
+        send(mut a, .Split)
+        send(mut a, .Select { at: .Some(vitrine.Sel { track: .Clip, i: 1 }) })
+        send(mut a, .Set { field: .ClipSpeed, value: 2.0 })
+        send(mut a, .AddLayoutAt { x: 60.0 })
+        wait(mut a, 700)
+        shot(dir, "layout", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        send(mut a, .Select { at: .Some(vitrine.Sel { track: .Clip, i: 1 }) })
+        send(mut a, .Magnify { by: 3.0 })
+        shot(dir, "clip", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        send(mut a, .Sheet { on: true })
+        shot(dir, "export", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        a.ed.job = .Running { done: 0.42 }
+        shot(dir, "exporting", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.ed.job = .Done { path: "/Users/you/Movies/Spring exhibition walkthrough.mp4" }
+        shot(dir, "exported", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.ed.job = .None
+
+        a.sources = vitrine.Sources { cameras: [vitrine.Named { id: "c", name: "FaceTime HD Camera" }], mics: [vitrine.Named { id: "m", name: "MacBook Air Microphone" }] }
+        a.phase = .Ready
+        a.cfg.mic = "m"
+        bar(dir, "bar", mut a)?
+        a.menu = .Some(.Mic)
+        bar(dir, "bar_mic", mut a)?
+        a.menu = .Some(.Phones)
+        bar(dir, "bar_phone", mut a)?
+        a.phase = .Count
+        a.count = 3
+        a.target.name = "Safari"
+        bar(dir, "bar_count", mut a)?
+        a.phase = .Live
+        a.elapsed = 74000
+        bar(dir, "bar_live", mut a)?
+        vitrine.Engine.close()
+    }
+}
+
+priv fn bar(dir: str, name: str, mut a: vitrine.App) needs { vitrine.Engine, ui.WindowHost, ui.MacUnsafeHost, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let s = vitrine.bar_size(a)
+    shot(dir, name, mut a, s.w, s.h, vitrine.draw_bar)?
+}

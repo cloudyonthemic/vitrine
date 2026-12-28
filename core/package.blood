@@ -1,0 +1,6 @@
+/// The rules of editing, with no access to the system: cutting, trimming, zooms, layouts, words and
+/// undo. Everything here runs in plain tests.
+Package {
+    name: "vitrine.core"
+    caps: []
+}

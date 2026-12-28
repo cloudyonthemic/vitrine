@@ -1,0 +1,159 @@
+namespace vitrine.core
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.0001 }
+priv fn ten() -> Edit { Edit { clips: [Clip { a: 0.0, b: 10.0 }] } }
+
+test "time maps through cuts and speed, and back" {
+    let e = Edit { clips: [Clip { a: 1.0, b: 3.0 }, Clip { a: 5.0, b: 9.0, speed: 2.0 }] }
+    assert near(e.length(), 4.0)
+    assert near(e.source(0.0), 1.0)
+    assert near(e.source(2.0), 5.0)
+    assert near(e.source(3.0), 7.0)
+    assert near(e.output(7.0), 3.0)
+    assert near(e.output(4.0), 2.0)
+    assert near(e.source(99.0), 9.0)
+}
+
+test "splitting keeps the length, and refuses to make slivers" {
+    let e = ten()
+    assert e.split(4.0)
+    assert e.clips.len() == 2 && near(e.clips[0].b, 4.0) && near(e.clips[1].a, 4.0)
+    assert near(e.length(), 10.0)
+    assert !e.split(4.01)
+    assert !e.split(0.0)
+}
+
+test "the only clip can't be removed" {
+    let e = ten()
+    assert !e.drop_clip(0)
+    let _ = e.split(5.0)
+    assert e.drop_clip(0)
+    assert e.clips.len() == 1 && near(e.clips[0].a, 5.0)
+}
+
+test "a trim stops at the neighbour and at the ends of the recording" {
+    let e = ten()
+    let _ = e.split(5.0)
+    e.trim_clip(0, false, 9.0, 10.0)
+    assert near(e.clips[0].b, 5.0)
+    e.trim_clip(0, false, 3.0, 10.0)
+    assert near(e.clips[0].b, 3.0)
+    e.trim_clip(1, true, 1.0, 10.0)
+    assert near(e.clips[1].a, 3.0)
+    e.trim_clip(1, false, 50.0, 10.0)
+    assert near(e.clips[1].b, 10.0)
+    e.trim_clip(0, true, 2.99, 10.0)
+    assert near(e.clips[0].b - e.clips[0].a, SHORTEST)
+}
+
+test "cutting the middle and bringing it back leaves one clip" {
+    let e = ten()
+    assert e.cut(4.0, 6.0)
+    assert e.clips.len() == 2 && near(e.length(), 8.0)
+    assert !e.keeps(4.5, 5.5) && e.keeps(3.5, 4.5)
+    e.uncut(4.0, 6.0)
+    assert e.clips.len() == 1 && near(e.length(), 10.0)
+}
+
+test "bringing back a part that touches nothing makes its own clip, in order" {
+    let e = ten()
+    assert e.cut(2.0, 8.0)
+    e.uncut(4.0, 5.0)
+    assert e.clips.len() == 3 && near(e.clips[1].a, 4.0) && near(e.clips[1].b, 5.0)
+    e.uncut(8.0, 8.5)
+    assert e.clips.len() == 3
+}
+
+test "everything can't be cut" {
+    let e = ten()
+    assert !e.cut(0.0, 10.0)
+    assert e.clips.len() == 1
+}
+
+test "a new zoom finds room and never overlaps" {
+    let e = ten()
+    assert e.add_zoom(2.0, 10.0) == .Some(0)
+    assert near(e.zooms[0].b, 5.0)
+    assert e.add_zoom(3.0, 10.0) == .None
+    assert e.add_zoom(9.5, 10.0) == .Some(1)
+    assert near(e.zooms[1].a, 7.0) && near(e.zooms[1].b, 10.0)
+    assert e.add_zoom(0.5, 10.0) == .Some(0)
+    assert near(e.zooms[0].b, 2.0)
+}
+
+test "a dragged block stays between its neighbours" {
+    assert dragged((2.0, 4.0), .Body, 10.0, 1.0, 6.0) == (4.0, 6.0)
+    assert dragged((2.0, 4.0), .Body, -10.0, 1.0, 6.0) == (1.0, 3.0)
+    assert dragged((2.0, 4.0), .Left, 10.0, 1.0, 6.0) == (4.0 - SHORTEST, 4.0)
+    assert dragged((2.0, 4.0), .Right, 10.0, 1.0, 6.0) == (2.0, 6.0)
+}
+
+test "undo treats one drag as one step" {
+    let h = History {}
+    let e = ten()
+    h.mark(e, "pad")
+    e.pad = 0.1
+    h.mark(e, "pad")
+    e.pad = 0.2
+    h.rest()
+    h.mark(e, "pad")
+    e.pad = 0.3
+    e = h.undo(e) ?? Edit {}
+    assert near(e.pad, 0.2)
+    e = h.undo(e) ?? Edit {}
+    assert near(e.pad, 0.08)
+    assert h.undo(e) is .None
+    e = h.redo(e) ?? Edit {}
+    assert near(e.pad, 0.2)
+}
+
+priv fn said() -> Vec<Word> {
+    [Word { a: 0.5, b: 0.8, w: "So," }, Word { a: 0.9, b: 1.2, w: "um," }, Word { a: 1.3, b: 1.6, w: "hello" }, Word { a: 4.0, b: 4.4, w: "there." }]
+}
+
+test "fillers are found and gone once cut" {
+    let e = ten()
+    let w = said()
+    let f = fillers(e, w)
+    assert f.len() == 1 && f[0] == 1
+    let (a, b) = word_span(w, 1)
+    assert near(a, 0.85) && near(b, 1.25)
+    assert e.cut(a, b)
+    assert fillers(e, w).is_empty()
+    assert has_word(e, w, 0) && has_word(e, w, 2)
+    assert !is_filler("umbrella") && is_filler("Um...")
+}
+
+test "a long pause is shortened to a breath" {
+    let e = ten()
+    let p = pauses(e, said())
+    assert p.len() == 1
+    let (a, b) = p[0]
+    assert near(2.4 - (b - a), BREATH)
+    assert e.cut(a, b)
+    assert pauses(e, said()).is_empty()
+}
+
+test "a new look keeps the cuts" {
+    let e = ten()
+    let _ = e.split(5.0)
+    let d = e.dressed(Edit { bg_name: "lapis", pad: 0.2 })
+    assert d.clips.len() == 2 && d.bg_name == "lapis" && near(d.pad, 0.2)
+}
+
+test "an edit survives being saved" {
+    let e = ten()
+    let _ = e.add_zoom(1.0, 10.0)
+    let _ = e.add_layout(5.0, "split", 10.0)
+    let back = std.json.decode<Edit>(std.json.encode(e)) catch { std.json.Bad { .. } => Edit {} }
+    assert back == e
+}
+
+test "numbers read well" {
+    assert clock(75.9) == "1:15" && clock(3725.0) == "1:02:05"
+    assert fine_clock(75.42) == "1:15.4"
+    assert short_number(2.0) == "2" && short_number(1.5) == "1.5" && short_number(1.25) == "1.25"
+    assert percent(0.355) == "36%" || percent(0.355) == "35%"
+    assert ruler_step(100.0) == 1.0 && ruler_step(10.0) == 10.0
+    assert file_name("a/b: c") == "a-b. c" && file_name("  ") == "Recording"
+}

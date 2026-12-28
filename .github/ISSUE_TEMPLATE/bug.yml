@@ -1,0 +1,27 @@
+name: Something doesn't work
+description: Tell us what broke
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what Vitrine did instead. Don't attach a recording that shows anything private.
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Vitrine version
+      placeholder: 0.2.0
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Your Mac and macOS version
+      placeholder: MacBook Air M2, macOS 26.1
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: What you were recording with
+      description: Leave this out if it isn't about recording.
+      placeholder: A window, the built-in camera and AirPods

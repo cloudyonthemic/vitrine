@@ -1,0 +1,121 @@
+/// Vitrine: record the screen, and get a video that looks edited.
+namespace vitrine
+
+priv fn shell(a: App, fd: i32, mut sh: ui.app.Shell<Win, Msg>) {
+    sh.window_with(.Main, "Vitrine", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: 1280.0, h: 820.0 }, min: .Some(ui.app.Size { w: 1040.0, h: 700.0 }), visible: a.open }
+        capacity: 8192
+    })
+    sh.on_close(.Close)
+    sh.on_change { info => .Resized { w: info.w, h: info.h, scale: info.scale } }
+    let size = bar_size(a)
+    let origin = ui.app.Point.new(a.screen[0] + (a.screen[2] - size.w) / 2.0, a.screen[1] + 24.0)
+    sh.window_with(.Bar, "Vitrine recording", ui.app.WindowSpec {
+        kind: .OverlayHud { size, origin: .Some(origin), visible: bar_visible(a) }
+        screen_share_private: true
+        capacity: 1024
+    })
+    sh.on_quit(.Quit)
+    sh.fd(fd, .Native)
+    if a.ticking() { sh.every("tick", std.time.millis(100), .Tick) }
+}
+
+priv fn draw(win: Win, a: App, mut v: ui.View<Msg>) {
+    match win {
+        .Main => draw_main(a, mut v)
+        .Bar => draw_bar(a, mut v)
+    }
+}
+
+/// Gives the window a picture. The window keeps it until it gets another in the same slot.
+priv fn show_picture(mut r: ui.app.Runner<Win, Msg>, slot: u32, picture: u64) needs { ui.WindowHost, ui.MacUnsafeHost } {
+    if picture == 0 { return }
+    if ui.ExternalSlot.new(slot) is .Some(s) {
+        let _ = r.with_window(.Main) { mut w => let _ = w.bind_external(s, .PixelBuffer, picture, true) }
+    }
+}
+
+/// Hands over the pictures that changed since the last turn.
+priv fn hand_over(mut a: App, mut r: ui.app.Runner<Win, Msg>) needs { Engine, ui.WindowHost, ui.MacUnsafeHost } {
+    let filmed = false
+    if a.editing { while a.next_film() is .Some((slot, p)) { show_picture(mut r, slot, p); filmed = true } }
+    if !a.art_ready && !a.editing && a.entries.is_empty() {
+        let p = Engine.art("welcome.png")
+        a.art_ready = p != 0
+        show_picture(mut r, SLOT_ART, p)
+        filmed = filmed || p != 0
+    }
+    if !(filmed || a.new_frame || a.new_cards || a.new_papers || a.new_still) { return }
+    if a.new_frame {
+        a.new_frame = false
+        let (p, aspect) = Engine.frame()
+        show_picture(mut r, SLOT_FRAME, p)
+        if p != 0 {
+            a.ed.shown = true
+            a.ed.aspect = aspect
+            show_picture(mut r, SLOT_GLOW, Engine.glow(GLOW_W, GLOW_H))
+        }
+    }
+    if a.new_still { a.new_still = false; show_picture(mut r, SLOT_STILL, Engine.still_frame()) }
+    if a.new_papers {
+        a.new_papers = false
+        for i in 0..a.papers.len() { show_picture(mut r, SLOT_PAPER + i.to_u32(), Engine.swatch(i)) }
+    }
+    if a.new_cards && !a.editing {
+        a.new_cards = false
+        for i in 0..PER_PAGE {
+            let at = a.page * PER_PAGE + i
+            let p: u64 = if at < a.entries.len() { Engine.thumb(a.entries[at].path) } else { 0 }
+            a.cards_ready[i] = p != 0
+            show_picture(mut r, card_slot(i), p)
+        }
+        a.cover_ready = false
+        if a.entries.len() > 0 {
+            let p = Engine.cover(a.entries[0].path)
+            a.cover_ready = p != 0
+            show_picture(mut r, SLOT_COVER, p)
+            show_picture(mut r, SLOT_COVER_GLOW, Engine.card_glow(a.entries[0].path, GLOW_W, GLOW_H))
+        }
+    }
+    r.invalidate(.Main)
+}
+
+/// `vitrine --library DIR` keeps recordings in another folder, with its own settings.
+/// `vitrine --may-record` only answers whether macOS allows recording the screen: 0 for yes.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, EngineSys, Engine.Live } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--may-record" { return if Engine.access().screen { 0 } else { 1 } }
+        let home = std.sys.Env.var("HOME") ?? "."
+        let a = App { dir: std.path.join(home, "Library/Application Support/Vitrine") }
+        if args.len() >= 2 && args[0] == "--library" {
+            Engine.set_folder(args[1])
+            a.dir = args[1].clone()
+        }
+        a.load()
+        a.note_until = 8000 + Engine.now_ms()
+        let r = ui.app.Runner.open<Win, Msg>()
+        defer r.close()
+        r.set_quit_policy(.Explicit)
+        a.screen = Engine.screen()
+        let fd: i32 = -1
+        let started = false
+        while r.next(mut a, { s, mut sh => shell(s, fd, mut sh) }, draw, { mut s, move m, mut c => update(mut s, move m, mut c) }) {
+            if !started {
+                // The menu bar needs the application object that the first window creates.
+                started = true
+                fd = Engine.start(true)
+                a.papers = Engine.papers()
+                a.new_papers = true
+                a.show()
+                let frost = ui.GlassKnobs { glass_opacity: 0.0, frost_opacity: 1.0, tint_alpha: 0.0, corner_radius: 0.0, tint_rgb: 0, style: .Regular, appearance: .Dark }
+                let _ = r.with_window(.Main) { mut w => a.main_glass = w.set_glass(frost) }
+                let _ = r.with_window(.Bar) { mut w => a.bar_glass = w.set_glass(ui.GlassKnobs { frost_opacity: 1.0, corner_radius: BAR_ROUND, ..frost }) }
+                r.wake_now()
+                r.invalidate_all()
+            }
+            hand_over(mut a, mut r)
+        }
+        0
+    }
+}

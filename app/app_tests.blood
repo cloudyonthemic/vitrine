@@ -1,0 +1,376 @@
+/// The app driven by a pointer and a keyboard, over a stand-in for the engine and an in-memory disk.
+namespace vitrine
+
+/// Does nothing, and answers as a Mac with everything allowed and one recording of 20 seconds.
+priv layer QuietEngine: Engine {
+    fn start(_desktop: bool) -> i32 { 3 }
+    fn next_event() -> Option<Event> { .None }
+    fn now_ms() -> i64 { 5000 }
+    fn turn() {}
+    fn set_folder(_path: str) {}
+    fn library() -> Vec<Entry> { [Entry { path: "/m/One.vitrine", title: "One", created: 0.0, duration: 20.0, kind: "display" }, Entry { path: "/m/Two.vitrine", title: "Two", created: 0.0, duration: 5.0, kind: "window" }] }
+    fn thumb(_path: str) -> u64 { 0 }
+    fn cover(_path: str) -> u64 { 0 }
+    fn card_glow(_path: str, _w: f32, _h: f32) -> u64 { 0 }
+    fn art(_name: str) -> u64 { 0 }
+    fn swatch(_i: u64) -> u64 { 0 }
+    fn papers() -> Vec<Named> { [Named { id: "verdigris", name: "Verdigris" }, Named { id: "lapis", name: "Lapis" }] }
+    fn when(_t: f64) -> str { "Today" }
+    fn trash(_path: str) -> bool { true }
+    fn rename(_path: str, _title: str) {}
+    fn sources(_phones: bool) -> Sources { Sources { cameras: [Named { id: "cam", name: "Camera" }], mics: [Named { id: "mic", name: "Microphone" }] } }
+    fn access() -> Access { Access { screen: true, camera: 2, mic: 2, keys: true } }
+    fn request(_what: i32) {}
+    fn pick(_kind: str) {}
+    fn pick_end() {}
+    fn mirror(_camera: str) {}
+    fn record(_r: Recording) {}
+    fn pause(_on: bool) {}
+    fn stop(_keep: bool) {}
+    fn make_sample() {}
+    fn open(_path: str) {}
+    fn opened() -> Option<Opened> {
+        .Some(Opened {
+            info: Info { title: "One", duration: 20.0, width: 1600, height: 1000, has_camera: true, has_mic: true }
+            edit: vitrine.core.Edit { clips: [vitrine.core.Clip { a: 0.0, b: 20.0 }], zooms: [vitrine.core.Zoom { a: 4.0, b: 8.0 }] }
+            words: [word(1.0, 1.4, "So"), word(1.5, 1.9, "um,"), word(2.0, 2.6, "hello"), word(5.0, 5.5, "there")]
+            fresh: true
+        })
+    }
+    fn close() {}
+    fn apply(_e: vitrine.core.Edit) {}
+    fn auto_zoom() -> Vec<vitrine.core.Zoom> { [] }
+    fn play(_on: bool) {}
+    fn seek(_t: f64) {}
+    fn time() -> f64 { 0.0 }
+    fn fit(_w: i32, _h: i32) {}
+    fn frame() -> (u64, f32) { (0, 1.6) }
+    fn glow(_w: f32, _h: f32) -> u64 { 0 }
+    fn film(ms: i64) -> u64 { ms.to_u64() + 1 }
+    fn still(_t: f64) {}
+    fn still_frame() -> u64 { 0 }
+    fn peaks() -> Vec<f32> { Vec.filled(1000, 0.5) }
+    fn transcribe() {}
+    fn export(_x: Export) {}
+    fn export_cancel() {}
+    fn choose(_what: i32, _name: str) {}
+    fn reveal(_path: str) {}
+    fn copy_file(_path: str) {}
+    fn dock(_on: bool) {}
+    fn screen() -> [f32; 5] { [0.0, 0.0, 1440.0, 900.0, 2.0] }
+}
+
+/// The app in a window of 1280 by 820 points, and the messages that its controls have sent.
+priv struct Rig { app: App, scene: ui.Scene<Msg>, sent: Vec<Msg> }
+priv struct Turn { app: App, sent: Vec<Msg> = [] }
+
+priv fn word(a: f64, b: f64, w: str) -> vitrine.core.Word { vitrine.core.Word { a, b, w: w.clone() } }
+
+priv fn Rig.open(move app: App) -> Rig {
+    app.w = 1280.0
+    app.h = 820.0
+    let scene = ui.Scene.open<Msg>(8192, 1280.0, 820.0)
+    scene.prefer(.Instant)
+    let r = Rig { app, scene, sent: [] }
+    r.draw()
+    r
+}
+
+priv fn Rig.draw(mut r: Rig) {
+    let sh = ui.Window.headless(.Dark)
+    r.scene.invalidate()
+    let _ = r.scene.step_with(r.app, mut sh, ui.OutlineText {}, draw_main)
+}
+
+priv fn Rig.input(mut r: Rig, ev: ui.Input) needs { Engine, std.sys.Fs } {
+    let turn = Turn { app: r.app.clone() }
+    r.scene.input_with(mut turn, ev, { t, mut v => draw_main(t.app, mut v) }, { mut t, move m, move c => t.sent.push(move m); c })
+    let cmds = ui.Cmds.new<Msg>()
+    for m in turn.sent { r.sent.push(m.clone()); update(mut r.app, m.clone(), mut cmds) }
+    r.draw()
+}
+
+priv fn Rig.click(mut r: Rig, x: f32, y: f32) needs { Engine, std.sys.Fs } { r.input(.Down { x, y }); r.input(.Up { x, y }) }
+
+priv fn Rig.pull(mut r: Rig, x: f32, y: f32, to: f32) needs { Engine, std.sys.Fs } {
+    r.input(.Down { x, y })
+    r.input(.Move { x: (x + to) / 2.0, y })
+    r.input(.Move { x: to, y })
+    r.input(.Up { x: to, y })
+}
+
+/// An open recording. The timeline shows 20 seconds in 1204 points from x = 54.
+priv fn editing() -> App needs { Engine, std.sys.Fs } {
+    let a = App { papers: Engine.papers() }
+    let cmds = ui.Cmds.new<Msg>()
+    update(mut a, .Open { path: "/m/One.vitrine" }, mut cmds)
+    a.native(EV_OPENED, 0, "", mut cmds)
+    a.ed.shown = true
+    a
+}
+
+const RULER_Y: f32 = 655.0
+const CLIPS_Y: f32 = 701.0
+const ZOOMS_Y: f32 = 750.0
+const LAYOUTS_Y: f32 = 784.0
+priv fn at(t: f32) -> f32 { EDGE + t * 60.2 }
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.12 }
+
+test "cards open, and their Trash button doesn't open them" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App {}
+        a.show()
+        let r = Rig.open(move a)
+        // The button shows once the pointer is on the card.
+        r.input(.Move { x: 150.0, y: 560.0 })
+        r.click(304.0, 510.0)
+        assert r.sent == [Msg.Trash { path: "/m/Two.vitrine" }]
+        assert r.app.note == "Moved to the Trash."
+        r.click(150.0, 200.0)
+        assert r.app.editing && r.app.ed.path == "/m/One.vitrine"
+    }
+}
+
+test "allowing the screen while Vitrine is open offers to open it again" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App {}
+        a.show()
+        a.access = Access.from_bits(64)
+        assert !a.access.screen && a.access.reopen
+        let r = Rig.open(move a)
+        r.click(1180.0, 95.0)
+        assert r.sent == [Msg.Allow { what: ASK_REOPEN }]
+    }
+}
+
+test "the timeline scrubs, selects, moves and trims" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let r = Rig.open(editing())
+        r.click(at(10.0), RULER_Y)
+        assert near(r.app.ed.t, 10.0)
+
+        // A click on a zoom selects it and changes nothing.
+        r.click(at(6.0), ZOOMS_Y)
+        assert r.app.ed.sel == .Some(Sel { track: .Zoom, i: 0 }) && r.app.ed.edit.zooms.len() == 1 && r.app.ed.history.past.is_empty()
+        r.pull(at(6.0), ZOOMS_Y, at(8.0))
+        assert near(r.app.ed.edit.zooms[0].a, 6.0) && near(r.app.ed.edit.zooms[0].b, 10.0)
+        r.pull(at(6.0) + 3.0, ZOOMS_Y, at(7.0) + 3.0)
+        assert near(r.app.ed.edit.zooms[0].a, 7.0) && near(r.app.ed.edit.zooms[0].b, 10.0)
+        // Each drag is one step to undo.
+        assert r.app.ed.history.past.len() == 2
+        r.input(.Key { key: .Char { ch: 'z' }, mods: ui.Mods { cmd: true } })
+        assert near(r.app.ed.edit.zooms[0].a, 6.0)
+
+        // A click where there is no zoom adds one.
+        r.click(at(14.0), ZOOMS_Y)
+        assert r.app.ed.edit.zooms.len() == 2 && near(r.app.ed.edit.zooms[1].a, 14.0)
+        r.click(at(3.0), LAYOUTS_Y)
+        assert r.app.ed.edit.layouts.len() == 1 && r.app.ed.sel == .Some(Sel { track: .Layout, i: 0 })
+        r.input(.Key { key: .Backspace })
+        assert r.app.ed.edit.layouts.is_empty()
+
+        // The end of the clip, dragged in by four seconds.
+        r.pull(at(20.0) - 3.0, CLIPS_Y, at(16.0) - 3.0)
+        assert near(r.app.ed.edit.length(), 16.0) && r.app.ed.held is .None
+        r.input(.Key { key: .Home })
+        assert r.app.ed.t == 0.0
+    }
+}
+
+test "splitting, speeding up and deleting a clip" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let r = Rig.open(editing())
+        r.click(at(5.0), RULER_Y)
+        r.input(.Key { key: .Char { ch: 's' } })
+        assert r.app.ed.edit.clips.len() == 2
+        r.click(at(2.0), CLIPS_Y)
+        assert r.app.ed.sel == .Some(Sel { track: .Clip, i: 0 })
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut r.app, .Set { field: .ClipSpeed, value: 2.0 }, mut cmds)
+        assert near(r.app.ed.edit.length(), 17.5)
+        r.input(.Key { key: .Delete })
+        assert r.app.ed.edit.clips.len() == 1 && near(r.app.ed.edit.length(), 15.0)
+        // The last clip stays.
+        r.click(at(2.0), CLIPS_Y)
+        r.input(.Key { key: .Delete })
+        assert r.app.ed.edit.clips.len() == 1 && !r.app.note.is_empty()
+    }
+}
+
+test "the timeline magnifies around the pointer and scrolls" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .Wheel { dx: 0.0, dy: 110.0, x: 602.0, magnify: true }, mut cmds)
+        assert a.ed.zoom > 2.9 && near(a.second_at(602.0), 10.0)
+        let r = Rig.open(move a)
+        let left = r.app.ed.left
+        r.input(.Wheel { x: 600.0, y: CLIPS_Y, dy: 0.0, dx: 62.0 })
+        assert r.app.ed.left != left
+        update(mut r.app, .Wheel { dx: 9000.0, dy: 0.0, x: 0.0, magnify: false }, mut cmds)
+        assert r.app.ed.left == 0.0
+    }
+}
+
+test "the film strip covers the clips, and each frame keeps its own picture" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        a.w = 1280.0
+        a.h = 820.0
+        let slots: Vec<u32> = []
+        while a.next_film() is .Some((slot, _)) {
+            assert slots.len() < 44 && !slots.contains(slot)
+            slots.push(slot)
+        }
+        // One tile for every 92 points of the lane, each asked for once.
+        let tiles = a.tiles()
+        assert tiles.len() >= 13 && slots.len() >= 13
+        for slot in slots { assert (slot >= 16 && slot < 40) || (slot >= 44 && slot < 64) }
+        assert a.next_film() is .None
+    }
+}
+
+test "words cut and return, and a range follows Shift" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .DropFillers, mut cmds)
+        assert !vitrine.core.has_word(a.ed.edit, a.ed.words, 1) && vitrine.core.has_word(a.ed.edit, a.ed.words, 2)
+        update(mut a, .Word { i: 1, reach: false }, mut cmds)
+        assert vitrine.core.has_word(a.ed.edit, a.ed.words, 1) && a.ed.edit.clips.len() == 1
+        update(mut a, .Word { i: 0, reach: false }, mut cmds)
+        update(mut a, .Word { i: 2, reach: true }, mut cmds)
+        for i in 0..3u64 { assert !vitrine.core.has_word(a.ed.edit, a.ed.words, i) }
+        assert vitrine.core.has_word(a.ed.edit, a.ed.words, 3)
+    }
+}
+
+test "a recording goes from the bar to the editor" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App { cfg: Config { mic: "mic" } }
+        let cmds = ui.Cmds.new<Msg>()
+        a.show()
+        update(mut a, .NewRecording, mut cmds)
+        assert a.phase is .Ready && !a.open && bar_visible(a)
+        update(mut a, .Record { kind: "window" }, mut cmds)
+        assert a.phase is .Picking && !bar_visible(a)
+        a.native(EV_PICKED, 0, "{\"kind\":\"window\",\"display\":1,\"window\":42,\"x\":0,\"y\":0,\"w\":800,\"h\":600,\"name\":\"Notes\"}", mut cmds)
+        assert a.phase is .Count && a.target.window == 42 && a.target.name == "Notes"
+        update(mut a, .StartNow, mut cmds)
+        a.native(EV_STARTED, 0, "", mut cmds)
+        a.native(EV_ELAPSED, 3200, "", mut cmds)
+        assert a.phase is .Live && a.elapsed == 3200
+        update(mut a, .Pause, mut cmds)
+        assert a.phase is .Paused
+        // The global shortcut stops it, paused or not.
+        a.native(EV_HOTKEY, 0, "", mut cmds)
+        assert a.phase is .Saving
+        a.native(EV_STOPPED, 1, "/m/One.vitrine", mut cmds)
+        assert a.phase is .Rest && a.editing && a.open
+    }
+}
+
+test "leaving the picker or the countdown records nothing" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App {}
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .NewRecording, mut cmds)
+        update(mut a, .Record { kind: "area" }, mut cmds)
+        a.native(EV_PICK_CANCELLED, 0, "", mut cmds)
+        assert a.phase is .Ready
+        update(mut a, .Record { kind: "area" }, mut cmds)
+        a.native(EV_PICKED, 0, "{}", mut cmds)
+        update(mut a, .CloseBar, mut cmds)
+        assert a.phase is .Rest && a.open
+        a.native(EV_RECORD_FAILED, 0, "The screen can't be recorded.", mut cmds)
+        assert a.note == "The screen can't be recorded."
+    }
+}
+
+test "a saved look dresses new recordings and survives a restart" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        a.dir = "/s"
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .Pick { field: .BgName, what: "lapis" }, mut cmds)
+        update(mut a, .Set { field: .Pad, value: 0.2 }, mut cmds)
+        update(mut a, .KeepLook, mut cmds)
+        let b = App { dir: "/s" }
+        b.load()
+        assert b.cfg == a.cfg && b.cfg.styled && b.cfg.style.zooms.is_empty()
+        update(mut b, .Open { path: "/m/Two.vitrine" }, mut cmds)
+        b.native(EV_OPENED, 0, "", mut cmds)
+        assert b.ed.edit.bg_name == "lapis" && b.ed.edit.pad == 0.2 && b.ed.edit.zooms.len() == 1
+    }
+}
+
+test "exporting asks where, reports progress and can fail" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .Sheet { on: true }, mut cmds)
+        update(mut a, .Export, mut cmds)
+        a.native(EV_CHOSEN, CHOOSE_EXPORT.to_i64(), "/tmp/One.mp4", mut cmds)
+        a.native(EV_EXPORT_PROGRESS, 420, "", mut cmds)
+        assert a.ed.job == .Running { done: 0.42 }
+        // The sheet stays while it runs.
+        update(mut a, .Sheet { on: false }, mut cmds)
+        assert a.ed.sheet
+        a.native(EV_EXPORT_FAILED, 0, "The disk is full.", mut cmds)
+        assert a.ed.job == .Failed { why: "The disk is full." }
+        update(mut a, .Export, mut cmds)
+        a.native(EV_CHOSEN, CHOOSE_EXPORT.to_i64(), "", mut cmds)
+        assert a.ed.job == .None
+        assert extension("prores") == "mov" && extension("hevc") == "mp4" && extension("gif") == "gif"
+    }
+}
+
+test "typing a title doesn't press the editor's shortcuts" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let r = Rig.open(editing())
+        r.click(200.0, 28.0)
+        r.input(.Commit { text: "s" })
+        assert r.app.ed.edit.clips.len() == 1 && r.app.ed.info.title.contains("s")
+    }
+}
+
+test "every page of the panel draws, and its controls answer" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let r = Rig.open(editing())
+        let cmds = ui.Cmds.new<Msg>()
+        for tab in [Tab.Canvas, Tab.Cursor, Tab.Camera, Tab.Audio, Tab.Words] { update(mut r.app, .Turn { tab }, mut cmds); r.draw() }
+        for s in [Sel { track: .Clip, i: 0 }, Sel { track: .Zoom, i: 0 }] { update(mut r.app, .Select { at: .Some(s) }, mut cmds); r.draw() }
+        update(mut r.app, .Turn { tab: .Cursor }, mut cmds)
+        r.draw()
+        // The switch at the top of the page.
+        r.click(1240.0, 153.0)
+        assert !r.app.ed.edit.cursor
+    }
+}
+
+test "a long transcript shows the part around the playhead" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = editing()
+        a.ed.info.duration = 1500.0
+        a.ed.edit.clips = [vitrine.core.Clip { a: 0.0, b: 1500.0 }]
+        a.ed.words = []
+        for i in 0..2500u64 { let t = i.to_f64() * 0.6; a.ed.words.push(word(t, t + 0.5, "word")) }
+        a.ed.tab = .Words
+        let r = Rig.open(move a)
+        assert r.scene.slab.shown.presented.len() < 4000
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut r.app, .Seek { t: 1400.0 }, mut cmds)
+        r.draw()
+        assert r.scene.slab.shown.presented.len() > 1000
+    }
+}
+
+test "damaged settings are reset, and say so" {
+    provide { QuietEngine, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s")?
+        std.sys.write_text("/s/settings.json", "{oops")?
+        let a = App { dir: "/s" }
+        a.load()
+        assert a.cfg == Config {} && !a.note.is_empty()
+    }
+}

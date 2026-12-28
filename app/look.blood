@@ -1,0 +1,258 @@
+/// Colours, type and controls. The window is smoked glass, and the video is the brightest thing in it.
+/// Panels are lighter panes with a lit rim. White marks the one main action and whatever is on, and red
+/// is only for recording and what was cut.
+namespace vitrine
+
+const BG: u32 = 0x0B0B0D
+const INK: u32 = 0xF5F5F7
+const DIM: u32 = 0xACACB4
+const FAINT: u32 = 0x7C7C84
+const LIT: u32 = 0xF5F5F7
+const LIT_INK: u32 = 0x111113
+const RECORD: u32 = 0xFF453A
+
+/// How much white a surface has: a panel, something raised, and something chosen. Colours are mixed as
+/// light, so a little white goes a long way on black.
+const PANE: f32 = 0.010
+const RAISED: f32 = 0.034
+const LIFTED: f32 = 0.085
+/// How much black something sunk into a panel has.
+const SUNK: f32 = 0.34
+
+/// The width of the panel's controls.
+const INNER: f32 = 276.0
+/// The height of a row, and how round controls are.
+const ROW: f32 = 32.0
+const ROUND: f32 = 9.0
+
+/// The light a pane catches along its rim.
+priv const RIM: ui.GlassRim = ui.GlassRim { width: 0.7, sheen: 0.62, corner: 0.6 }
+
+fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// White laid over whatever is there.
+fn light(alpha: f32) -> ui.Color { ui.Color.from_rgb(0xFFFFFF, alpha) }
+
+/// Black laid over whatever is there.
+fn shade(alpha: f32) -> ui.Color { ui.Color.from_rgb(0x000000, alpha) }
+
+/// The window's own surface: a tint over the blurred desktop, or solid where macOS gives no glass.
+fn smoke(real: bool) -> ui.Color { ui.Color.from_rgb(BG, if real { 0.84 } else { 1.0 }) }
+
+/// A pane of glass that lies on the window.
+fn pane(radius: f32) -> ui.Style { ui.Style { radius, squircle: true, bg: .Some(light(PANE)), glass: .Surface, glass_rim: .Some(RIM) } }
+
+/// A pane that floats over the window's content and blurs it.
+fn floating(radius: f32) -> ui.Style {
+    ui.Style { overlay: true, radius, squircle: true, bg: .Some(ui.Color.from_rgb(0x141416, 0.82)), frost: 1.0, glass: .Surface, glass_rim: .Some(RIM), shadow_blur: 48.0, shadow_dy: 18.0, shadow_alpha: 0.5 }
+}
+
+/// A key that stands out of the glass: the lit part of a choice, or a plain button.
+fn key(radius: f32, white: f32) -> ui.Style {
+    ui.Style { radius, squircle: true, bg: .Some(light(white)), glass: .Surface, glass_rim: .Some(ui.GlassRim { width: 0.6, sheen: 0.42, corner: 0.4 }) }
+}
+
+fn type_of(size: f32, face: u8, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font.sized(size, face), color: .Some(c(color)) }
+}
+
+/// Large text, set a little tighter.
+fn heading(mut v: ui.View<Msg>, key: str, text: str, size: f32) {
+    let st = v.style(ui.Style { font: ui.Font { letter_spacing: size * -0.018, ..ui.Font.sized(size, ui.FACE_SEMIBOLD) }, color: .Some(c(INK)) })
+    v.text_box(key, text, .Hug, .Hug, st)
+    v.describe_heading()
+}
+
+/// Digits that keep their places while they change.
+fn digits(size: f32, face: u8, color: u32) -> ui.Style {
+    ui.Style { font: ui.Font { tabular_digits: true, ..ui.Font.sized(size, face) }, color: .Some(c(color)) }
+}
+
+/// Text on one line, as wide as it is.
+fn say(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, color: u32) {
+    let st = v.style(type_of(size, face, color))
+    v.text_box(key, text, .Hug, .Hug, st)
+}
+
+/// Text that wraps.
+fn note(mut v: ui.View<Msg>, key: str, text: str) {
+    let st = v.style(type_of(12.5, ui.FACE_REGULAR, DIM))
+    v.text(key, text, st)
+}
+
+fn symbol(mut v: ui.View<Msg>, key: str, name: str, size: f32, color: u32) {
+    v.system_symbol(key, name, size + 5.0, size, ui.FACE_MEDIUM, .Color { color: c(color) })
+}
+
+/// A plain filled shape.
+fn block(mut v: ui.View<Msg>, key: str, w: ui.Sizing, h: ui.Sizing, style: ui.StyleId) {
+    v.col(key, ui.Box { style, w, h }) { mut _v => }
+}
+
+fn gap(mut v: ui.View<Msg>, key: str, n: f32) { v.spacer(key, .Fixed(n), .Fixed(n)) }
+
+fn hairline(mut v: ui.View<Msg>, key: str) {
+    let st = v.style(ui.Style { bg: .Some(light(RAISED)) })
+    block(mut v, key, .Fill, .Fixed(1.0), st)
+}
+
+@derive(Copy, Eq)
+enum Weight { Main, Plain, Stop }
+
+fn push_button(mut v: ui.View<Msg>, key: str, label: str, weight: Weight, w: ui.Sizing, move msg: Msg) { action(mut v, key, label, "", weight, w, move msg) }
+
+/// A button with a symbol before its label. `icon` may be empty.
+fn action(mut v: ui.View<Msg>, key: str, label: str, icon: str, weight: Weight, w: ui.Sizing, move msg: Msg) {
+    let ink = match weight { .Main => LIT_INK, .Plain => INK, .Stop => 0xFFFFFF }
+    let base = match weight {
+        .Main => ui.Style { bg: .Some(c(LIT)), hover_bg: .Some(c(0xFFFFFF)), pressed_bg: .Some(c(0xD4D4D9)) }
+        .Plain => ui.Style { hover_bg: .Some(light(LIFTED)), pressed_bg: .Some(light(PANE)), ..vitrine.key(ROUND, RAISED) }
+        .Stop => ui.Style { bg: .Some(c(0xE8342B)), hover_bg: .Some(c(RECORD)), pressed_bg: .Some(c(0xC02A22)) }
+    }
+    let room = v.measure_text(label, ui.Font.sized(13.0, ui.FACE_MEDIUM)) + 28.0 + if icon.is_empty() { 0.0 } else { 22.0 }
+    let wide = if w is .Hug { ui.Sizing.Fixed { pt: std.f32.round(room) } } else { w }
+    face_button(mut v, key, label, wide, ROW, ui.Style { radius: ROUND, squircle: true, ..base }, .None, move msg) { mut v =>
+        if !icon.is_empty() { symbol(mut v, "icon", icon, 12.5, ink); gap(mut v, "g", 4.0) }
+        say(mut v, "label", label, 13.0, ui.FACE_MEDIUM, ink)
+    }
+}
+
+/// A button that shows `face` in its middle. `label` is what VoiceOver says. `choice` makes it one of
+/// several to choose from.
+fn face_button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, h: f32, style: ui.Style, choice: Option<bool>, move msg: Msg, face: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { w, h: .Fixed(h) }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), focus_for: v.scope_id().child("press"), ..style })
+        v.button_box("press", label, .Fill, .Fill, st, move msg)
+        if choice is .Some(on) { v.describe_radio(on) }
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            face(mut v)
+        }
+    }
+}
+
+/// How a button looks that only shows its shape while it's on or under the pointer.
+fn quiet(on: bool, radius: f32) -> ui.Style {
+    ui.Style { radius, squircle: true, bg: .Some(if on { light(LIFTED) } else { ui.Color.clear() }), hover_bg: .Some(light(if on { LIFTED } else { RAISED })), pressed_bg: .Some(light(PANE)) }
+}
+
+/// A square button with a symbol. `on` lights it.
+fn icon_button(mut v: ui.View<Msg>, key: str, label: str, icon: str, on: bool, move msg: Msg) {
+    face_button(mut v, key, label, .Fixed(34.0), ROW, quiet(on, ROUND), .None, move msg) { mut v => symbol(mut v, "icon", icon, 14.0, INK) }
+}
+
+/// Where the lit key of a choice is, on its way to number `choice`.
+fn slot_x(mut v: ui.View<Msg>, name: str, choice: u64, n: u64, step: f32) -> f32 {
+    if choice >= n { return -1.0 }
+    v.spring(name, choice.to_f32() * step, motion.GLIDE)
+}
+
+/// A choice between a few things, all the same width. Its lit key slides to the one that is picked.
+fn segments(mut v: ui.View<Msg>, key: str, labels: [str], choice: u64, w: f32, pick: u64 -> Msg) {
+    let n = labels.len()
+    let step = (w - 4.0) / n.to_f32()
+    let shell = v.style(ui.Style { bg: .Some(shade(SUNK)), radius: ROUND, squircle: true })
+    v.stack(key, ui.Box { style: shell, w: .Fixed(w), h: .Fixed(ROW) }) { mut v =>
+        let x = slot_x(mut v, "key", choice, n, step)
+        if x >= 0.0 {
+            v.row("lit", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 2.0 + x, top: 2.0 } }) { mut v =>
+                v.decorative()
+                let lit = v.style(vitrine.key(7.0, LIFTED))
+                block(mut v, "key", .Fixed(step), .Fixed(ROW - 4.0), lit)
+            }
+        }
+        v.row("labels", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(2.0) }) { mut v =>
+            for i in 0..n {
+                let on = i == choice
+                let st = v.style(ui.Style {
+                    radius: 7.0, pad: ui.Insets.xy(2.0, 5.5), bg: .Some(ui.Color.clear())
+                    hover_color: .Some(c(INK)), focus_for: v.scope_id().child("s$i"), text_align: .Some(.Center)
+                    ..type_of(12.0, ui.FACE_MEDIUM, if on { INK } else { DIM })
+                })
+                v.button_box("s$i", labels[i], .Fixed(step), .Fixed(ROW - 4.0), st, pick(i))
+                v.describe_radio(on)
+            }
+        }
+    }
+}
+
+/// A row with a switch at its end.
+fn switch(mut v: ui.View<Msg>, key: str, label: str, on: bool, move msg: Msg) {
+    let st = v.style(ui.Style { focus_for: v.scope_id().child(key), radius: ROUND })
+    v.row(key, ui.Box { style: st, h: .Fixed(ROW), align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+        v.on_click(move msg)
+        v.describe_click_label(label)
+        v.describe_switch(on)
+        say(mut v, "label", label, 13.0, ui.FACE_REGULAR, INK)
+        v.space()
+        let x = v.spring("knob", if on { 16.0 } else { 2.0 }, motion.GLIDE)
+        let track = v.style(ui.Style { corners: .Capsule, bg: .Some(if on { c(LIT) } else { light(LIFTED) }), pad: ui.Insets { left: x, top: 2.0, bottom: 2.0 } })
+        let knob = v.style(ui.Style { corners: .Circle, bg: .Some(c(if on { LIT_INK } else { INK })) })
+        v.row("track", ui.Box { style: track, w: .Fixed(34.0), h: .Fixed(20.0) }) { mut v =>
+            v.decorative()
+            block(mut v, "knob", .Fixed(16.0), .Fixed(16.0), knob)
+        }
+    }
+}
+
+/// A row that is its own slider: it fills with light up to its value. The arrow keys move it by a twentieth.
+fn slider(mut v: ui.View<Msg>, key: str, label: str, shown: str, value: f64, lo: f64, hi: f64, field: Field) {
+    let r = vitrine.core.clamp((value - lo) / (hi - lo), 0.0, 1.0).to_f32()
+    let shell = v.style(ui.Style { bg: .Some(shade(SUNK)), radius: ROUND, squircle: true, clip_children: true, focus_for: v.scope_id().child(key).child("hold") })
+    v.stack(key, ui.Box { style: shell, w: .Fixed(INNER), h: .Fixed(ROW) }) { mut v =>
+        // The handle stays inside the row at both ends.
+        let x = 7.0 + (INNER - 14.0) * r
+        v.row("level", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let fill = v.style(ui.Style { bg: .Some(light(0.062)) })
+            block(mut v, "fill", .Fixed(x), .Fill, fill)
+        }
+        v.row("handles", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: x - 3.5 } }) { mut v =>
+            v.decorative()
+            // It steps back while it's over the name.
+            let over = x > 12.0 && x < 18.0 + label.len().to_f32() * 6.8
+            let bar = v.style(ui.Style { corners: .Capsule, bg: .Some(light(if over { 0.10 } else { 0.78 })) })
+            block(mut v, "handle", .Fixed(2.5), .Fixed(14.0), bar)
+        }
+        v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            v.decorative()
+            say(mut v, "label", label, 13.0, ui.FACE_REGULAR, INK)
+            v.space()
+            let st = v.style(digits(12.5, ui.FACE_REGULAR, DIM))
+            v.text_box("shown", shown, .Hug, .Hug, st)
+        }
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(light(0.012)) })
+        let step = (hi - lo) / 20.0
+        let more = Msg.Set { field, value: std.f64.min(value + step, hi) }
+        let less = Msg.Set { field, value: std.f64.max(value - step, lo) }
+        v.button_box("hold", "", .Fill, .Fill, clear, .Rest)
+        v.describe_click_label(label)
+        v.describe_range(value.to_f32(), lo.to_f32(), hi.to_f32(), true, true)
+        v.on_drag { ev =>
+            if ev.kind is .Cancel || ev.kind is .End { return .Some(.Rest) }
+            let at = vitrine.core.clamp(((ev.x - ev.rect.x - 7.0) / (ev.rect.w - 14.0)).to_f64(), 0.0, 1.0)
+            .Some(.Set { field, value: lo + (hi - lo) * at })
+        }
+        v.on_key(.Right, ui.Mods {}, more.clone())
+        v.on_key(.Up, ui.Mods {}, move more)
+        v.on_key(.Left, ui.Mods {}, less.clone())
+        v.on_key(.Down, ui.Mods {}, move less)
+    }
+}
+
+/// A point of the mark, from -1 to 1.
+priv fn mark_at(size: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(size * (0.5 + x * 0.5), size * (0.5 + y * 0.5)) }
+
+/// The mark: a pointer, turned until it reads as a V. Two facets, one in the light.
+fn logo(mut v: ui.View<Msg>, key: str, size: f32, color: u32) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut g =>
+        let tip = mark_at(size, 0.0, 0.92)
+        let notch = mark_at(size, 0.0, -0.08)
+        let l = mark_at(size, -0.84, -0.84)
+        let r = mark_at(size, 0.84, -0.84)
+        let dark = ui.Color.mix_srgb(c(color), c(0x000000), 0.42)
+        g.tri_solid(l, notch, tip, dark, 0)
+        g.tri_solid(r, tip, notch, c(color), 0)
+    }
+    v.describe_image("Vitrine")
+}

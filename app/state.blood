@@ -1,0 +1,816 @@
+/// Everything the app knows, and how each message changes it.
+namespace vitrine
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Win { Main, Bar }
+
+/// What the recording bar is doing.
+@derive(Copy, Eq, Show)
+pub enum Phase { Rest, Ready, Picking, Count, Starting, Live, Paused, Saving }
+
+@derive(Copy, Eq, Show)
+pub enum Tab { Canvas, Cursor, Camera, Audio, Words }
+
+/// The menus of the recording bar.
+@derive(Copy, Eq, Show)
+pub enum Menu { Camera, Mic, More, Phones }
+
+/// Kept between launches.
+@derive(std.Json, Eq, Show)
+pub struct Config {
+    /// Unique IDs. Empty means off.
+    pub camera: str = ""
+    pub mic: str = ""
+    pub system: bool = true
+    pub shortcuts: bool = true
+    pub countdown: bool = true
+    pub record_fps: u64 = 60
+    pub format: str = "mp4"
+    pub height: u64 = 1080
+    pub fps: u64 = 60
+    /// The look that new recordings start with, once the user has chosen one.
+    pub styled: bool = false
+    pub style: vitrine.core.Edit = vitrine.core.Edit {}
+}
+
+/// A block of the timeline that is being dragged.
+@derive(Copy, Eq, Show)
+pub struct Held {
+    pub at: Sel
+    pub grip: vitrine.core.Grip
+    /// Where it was, in seconds of recording.
+    pub a: f64
+    pub b: f64
+    /// Points per second when the drag began. It stays the same until the drag ends.
+    pub per: f64
+}
+
+@derive(Eq, Show)
+pub enum Job { None, Asking, Running { done: f64 }, Done { path: str }, Failed { why: str } }
+
+pub struct Editor {
+    pub path: str = ""
+    pub info: Info = Info {}
+    pub edit: vitrine.core.Edit = vitrine.core.Edit {}
+    pub words: Vec<vitrine.core.Word> = []
+    pub history: vitrine.core.History = vitrine.core.History {}
+    pub peaks: Vec<f32> = []
+    /// Seconds into the finished video.
+    pub t: f64 = 0.0
+    pub playing: bool = false
+    pub aspect: f32 = 1.6
+    pub shown: bool = false
+    pub sel: Option<Sel> = .None
+    pub tab: Tab = .Canvas
+    /// How far the timeline is magnified, and the second at its left edge.
+    pub zoom: f64 = 1.0
+    pub left: f64 = 0.0
+    pub held: Option<Held> = .None
+    pub hearing: bool = false
+    /// The word a Shift-click reaches from.
+    pub word: Option<u64> = .None
+    pub sheet: bool = false
+    pub job: Job = .None
+    pub still: bool = false
+    /// The time of the frame in each of the timeline's picture slots, in milliseconds. -1 is an empty slot.
+    pub film: [i64; 44] = [-1; 44]
+}
+
+@derive(Eq)
+pub enum Msg {
+    Native
+    Tick
+    Quit
+    Close
+    Resized { w: f32, h: f32, scale: f32 }
+    // The library
+    Open { path: str }
+    OpenOther
+    Trash { path: str }
+    TurnPage { by: i64 }
+    Find { path: str }
+    Sample
+    Allow { what: i32 }
+    Dismiss
+    // The recording bar
+    NewRecording
+    CloseBar
+    Record { kind: str }
+    RecordPhone { i: u64 }
+    Show { menu: Menu }
+    UseCamera { id: str }
+    UseMic { id: str }
+    SystemSound
+    Shortcuts
+    Countdown
+    RecordFps { fps: u64 }
+    StartNow
+    Pause
+    Stop
+    Discard
+    // The editor
+    Back
+    Rename { title: str }
+    Undo
+    Redo
+    PlayPause
+    Seek { t: f64 }
+    Step { by: f64 }
+    Split
+    AddZoom
+    AddZoomAt { x: f64 }
+    AddLayoutAt { x: f64 }
+    AutoZoom
+    Delete
+    Select { at: Option<Sel> }
+    Grab { at: Sel, grip: vitrine.core.Grip }
+    Drag { dx: f64 }
+    Rest
+    Wheel { dx: f64, dy: f64, x: f64, magnify: bool }
+    Magnify { by: f64 }
+    Turn { tab: Tab }
+    Set { field: Field, value: f64 }
+    Flip { field: Field }
+    Pick { field: Field, what: str }
+    Aim { x: f64, y: f64 }
+    ChoosePicture
+    KeepLook
+    Word { i: u64, reach: bool }
+    Transcribe
+    DropFillers
+    DropPauses
+    // Export
+    Sheet { on: bool }
+    Format { format: str }
+    Height { height: u64 }
+    ExportFps { fps: u64 }
+    Export
+    CancelExport
+    Reveal
+    CopyFile
+}
+
+pub struct App {
+    /// Where the settings are kept. Empty means nowhere.
+    pub dir: str = ""
+    pub cfg: Config = Config {}
+    pub open: bool = true
+    pub editing: bool = false
+    pub w: f32 = 1280.0
+    pub h: f32 = 820.0
+    pub scale: f32 = 2.0
+    /// Whether macOS blurs what is behind the window and behind the recording bar.
+    pub main_glass: bool = false
+    pub bar_glass: bool = false
+
+    pub entries: Vec<Entry> = []
+    pub dates: Vec<str> = []
+    pub page: u64 = 0
+    pub papers: Vec<Named> = []
+    pub access: Access = Access {}
+    pub sampling: bool = false
+    /// A short message, and when it goes away.
+    pub note: str = ""
+    pub note_until: i64 = 0
+
+    pub phase: Phase = .Rest
+    pub sources: Sources = Sources {}
+    pub menu: Option<Menu> = .None
+    pub target: Target = Target {}
+    pub phone: str = ""
+    pub count_from: i64 = 0
+    pub count: u64 = 0
+    pub elapsed: i64 = 0
+    pub screen: [f32; 5] = [0.0, 0.0, 1440.0, 900.0, 2.0]
+
+    pub ed: Editor = Editor {}
+
+    /// Pictures that the window has to be given: the preview, the library's cards, the backgrounds and the still.
+    pub new_frame: bool = false
+    pub new_cards: bool = false
+    pub new_papers: bool = false
+    pub new_still: bool = false
+    pub cards_ready: [bool; 24] = [false; 24]
+    /// Whether the window has the first recording's large picture, and the welcome page's.
+    pub cover_ready: bool = false
+    pub art_ready: bool = false
+}
+
+pub const PER_PAGE: u64 = 24
+
+// --- Settings ---
+
+priv fn App.settings_file(a: App) -> str { std.path.join(a.dir, "settings.json") }
+
+pub fn App.load(mut a: App) needs { std.sys.Fs } {
+    if a.dir.is_empty() { return }
+    let text = std.sys.Fs.read_text(a.settings_file()) catch { _ => return }
+    a.cfg = std.json.decode<Config>(text) catch { _ => { a.note = "Your settings couldn't be read, so they were reset."; Config {} } }
+}
+
+fn App.save(mut a: App) needs { Engine, std.sys.Fs } {
+    if a.dir.is_empty() { return }
+    let text = std.json.encode(a.cfg)
+    let ok = (try std.sys.Fs.make_dir_all(a.dir)).is_ok() && (try std.sys.write_text(a.settings_file(), text)).is_ok()
+    if !ok { a.tell("Your settings couldn't be saved.") }
+}
+
+fn App.tell(mut a: App, text: str) needs { Engine } {
+    a.note = text.clone()
+    a.note_until = Engine.now_ms() + 5000
+}
+
+/// Whether anything needs the clock.
+pub fn App.ticking(a: App) -> bool { a.phase is .Count || !a.note.is_empty() }
+
+// --- The library ---
+
+fn App.refresh(mut a: App) needs { Engine } {
+    a.entries = Engine.library()
+    a.dates = []
+    for e in a.entries { a.dates.push(Engine.when(e.created)) }
+    if a.page * PER_PAGE >= a.entries.len() { a.page = 0 }
+    a.new_cards = true
+}
+
+fn App.show(mut a: App) needs { Engine } {
+    a.open = true
+    a.access = Engine.access()
+    if !a.editing { a.refresh() }
+    Engine.dock(true)
+}
+
+fn App.open_recording(mut a: App, path: str) needs { Engine } {
+    if a.editing { Engine.close() }
+    a.editing = true
+    a.ed = Editor { path: path.clone() }
+    a.open = true
+    Engine.dock(true)
+    a.fit()
+    Engine.open(path)
+}
+
+fn App.leave(mut a: App) needs { Engine } {
+    Engine.close()
+    a.editing = false
+    a.ed = Editor {}
+    a.refresh()
+}
+
+// --- Recording ---
+
+fn App.show_bar(mut a: App) needs { Engine } {
+    if !(a.phase is .Rest) { return }
+    if a.editing { a.leave() }
+    a.access = Engine.access()
+    if !a.access.screen {
+        // Asking again wouldn't help when it's allowed already. The first page says what to do.
+        if !a.access.reopen { Engine.request(ASK_SCREEN) }
+        a.show()
+        return
+    }
+    a.sources = Engine.sources(true)
+    a.screen = Engine.screen()
+    a.menu = .None
+    a.phase = .Ready
+    a.open = false
+    Engine.mirror(if a.has_camera() { a.cfg.camera } else { "" })
+}
+
+/// A chosen device only counts while it's connected.
+priv fn App.has_camera(a: App) -> bool { for d in a.sources.cameras { if d.id == a.cfg.camera { return true } }; false }
+priv fn App.has_mic(a: App) -> bool { for d in a.sources.mics { if d.id == a.cfg.mic { return true } }; false }
+
+fn App.close_bar(mut a: App) needs { Engine } {
+    Engine.pick_end()
+    Engine.mirror("")
+    a.phase = .Rest
+    a.menu = .None
+    a.show()
+}
+
+fn App.count_down(mut a: App) needs { Engine } {
+    a.menu = .None
+    a.elapsed = 0
+    if !a.cfg.countdown { a.record(); return }
+    a.phase = .Count
+    a.count_from = Engine.now_ms()
+    a.count = 3
+}
+
+fn App.record(mut a: App) needs { Engine } {
+    a.phase = .Starting
+    let t = a.target
+    Engine.record(Recording {
+        kind: t.kind.clone(), display: t.display, window: t.window, x: t.x, y: t.y, w: t.w, h: t.h, device: a.phone.clone()
+        camera: if a.has_camera() { a.cfg.camera.clone() } else { "" }, mic: if a.has_mic() { a.cfg.mic.clone() } else { "" }
+        system: a.cfg.system, shortcuts: a.cfg.shortcuts, fps: a.cfg.record_fps
+    })
+}
+
+fn App.stop(mut a: App, keep: bool) needs { Engine } {
+    if !(a.phase is .Live || a.phase is .Paused) { return }
+    a.phase = .Saving
+    Engine.stop(keep)
+}
+
+// --- The timeline ---
+
+/// The panel with the space beside it.
+pub const SIDE: f32 = 314.0
+/// The space around the panes, and how round they are.
+pub const MARGIN: f32 = 10.0
+pub const PANE_ROUND: f32 = 18.0
+/// Where the timeline's tracks start, after their symbols, and the space after them.
+pub const EDGE: f32 = 54.0
+pub const EDGE_END: f32 = 22.0
+
+pub fn App.lane(a: App) -> f64 { std.f32.max(a.w - EDGE - EDGE_END, 100.0).to_f64() }
+
+/// Points per second of finished video.
+pub fn App.per(a: App) -> f64 {
+    if a.ed.held is .Some(h) { return h.per }
+    a.lane() * a.ed.zoom / std.f64.max(a.ed.edit.length(), 0.1)
+}
+
+/// The second under a point of the timeline.
+pub fn App.second_at(a: App, x: f64) -> f64 { vitrine.core.clamp(a.ed.left + x / a.per(), 0.0, a.ed.edit.length()) }
+
+fn App.hold_left(mut a: App) {
+    a.ed.left = vitrine.core.clamp(a.ed.left, 0.0, std.f64.max(a.ed.edit.length() - a.lane() / a.per(), 0.0))
+}
+
+fn App.magnify(mut a: App, by: f64, x: f64) {
+    let under = a.ed.left + x / a.per()
+    let most = std.f64.max(a.ed.edit.length() * 240.0 / a.lane(), 1.0)
+    a.ed.zoom = vitrine.core.clamp(a.ed.zoom * by, 1.0, most)
+    a.ed.left = under - x / a.per()
+    a.hold_left()
+}
+
+/// A frame of the recording on a clip in the timeline: where it shows, in points from the left edge, and its
+/// time in milliseconds. `late` means that its start is cut off, not its end.
+@derive(Copy)
+pub struct Tile { pub clip: u64, pub x: f32, pub w: f32, pub late: bool, pub ms: i64 }
+
+pub const TILE_W: f32 = 92.0
+
+/// The frames that the visible part of the timeline shows. Their times are rounded, so that the same few
+/// frames serve while it scrolls.
+pub fn App.tiles(a: App) -> Vec<Tile> {
+    let out: Vec<Tile> = []
+    let per = a.per()
+    let lane = a.lane()
+    let wide = TILE_W.to_f64()
+    let t: f64 = 0.0
+    for i in 0..a.ed.edit.clips.len() {
+        let clip = a.ed.edit.clips[i]
+        let x0 = (t - a.ed.left) * per
+        let x1 = x0 + clip.length() * per
+        t += clip.length()
+        if x1 <= 0.5 || x0 >= lane - 0.5 { continue }
+        let every = wide / per * clip.speed
+        let round: f64 = 0.125
+        while round * 2.0 <= every { round *= 2.0 }
+        let k = if x0 < 0.0 { std.f64.floor(0.0 - x0 / wide).to_u64() } else { 0 }
+        while x0 + k.to_f64() * wide < std.f64.min(x1, lane) - 0.25 {
+            let from = x0 + k.to_f64() * wide
+            let a0 = std.f64.max(from, 0.0)
+            let b0 = std.f64.min(std.f64.min(from + wide, x1), lane)
+            let at = std.f64.min(clip.a + (k.to_f64() + 0.5) * every, clip.b)
+            out.push(Tile { clip: i, x: a0.to_f32(), w: (b0 - a0).to_f32(), late: from < 0.0, ms: (std.f64.round(at / round) * round * 1000.0).to_i64() })
+            k += 1
+        }
+    }
+    out
+}
+
+/// The slot of the window's pictures that holds frame `i` of the timeline. The editor uses the library's too.
+pub fn film_slot(i: u64) -> u32 { (if i < 24 { 16 + i } else { 20 + i }).to_u32() }
+
+/// Which slot has the frame at `ms`.
+fn App.film_at(a: App, ms: i64) -> Option<u32> {
+    for i in 0..a.ed.film.len() { if a.ed.film[i] == ms { return .Some(film_slot(i)) } }
+    .None
+}
+
+/// Gives a slot to one visible frame that has just been made: the slot, and its picture.
+fn App.next_film(mut a: App) -> Option<(u32, u64)> needs { Engine } {
+    let tiles = a.tiles()
+    for t in tiles {
+        if a.film_at(t.ms) is .Some(_) { continue }
+        let p = Engine.film(t.ms)
+        if p == 0 { continue }
+        for i in 0..a.ed.film.len() {
+            let used = false
+            for o in tiles { if o.ms == a.ed.film[i] { used = true } }
+            if !used { a.ed.film[i] = t.ms; return .Some((film_slot(i), p)) }
+        }
+        return .None
+    }
+    .None
+}
+
+pub const TOP: f32 = 56.0
+pub const TOOLS: f32 = 54.0
+
+/// The height of the timeline with its padding.
+pub fn App.timeline_h(a: App) -> f32 { if a.ed.info.has_camera { 184.0 } else { 150.0 } }
+
+/// The room for the preview, in points.
+pub fn App.stage(a: App) -> (f32, f32) {
+    (std.f32.max(a.w - SIDE - 72.0, 200.0), std.f32.max(a.h - TOP - TOOLS - a.timeline_h() - 28.0, 160.0))
+}
+
+/// The size of the picture in the preview.
+pub fn App.frame_size(a: App) -> (f32, f32) {
+    let (w, h) = a.stage()
+    let fw = std.f32.round(std.f32.min(w, h * a.ed.aspect))
+    (fw, std.f32.round(fw / a.ed.aspect))
+}
+
+fn App.fit(mut a: App) needs { Engine } {
+    let (w, h) = a.stage()
+    Engine.fit((w * a.scale).to_i32(), (h * a.scale).to_i32())
+}
+
+// --- Editing ---
+
+/// Records the change that `with` makes, unless it makes none. Changes with the same tag undo together.
+fn App.change(mut a: App, tag: str, with: |mut vitrine.core.Edit| -> ()) needs { Engine } {
+    let before = a.ed.edit.clone()
+    with(mut a.ed.edit)
+    if a.ed.edit == before { return }
+    a.ed.history.mark(before, tag)
+    Engine.apply(a.ed.edit)
+}
+
+fn App.seek(mut a: App, t: f64) needs { Engine } {
+    a.ed.t = vitrine.core.clamp(t, 0.0, a.ed.edit.length())
+    Engine.seek(a.ed.t)
+}
+
+/// After the edit has been replaced or cut, keeps the playhead, the selection and the view inside it.
+fn App.settle(mut a: App) needs { Engine } {
+    let e = a.ed.edit
+    let gone = match a.ed.sel {
+        .Some(s) => s.i >= (match s.track { .Clip => e.clips.len(), .Zoom => e.zooms.len(), .Layout => e.layouts.len() })
+        .None => false
+    }
+    if gone { a.ed.sel = .None }
+    a.hold_left()
+    if a.ed.t > a.ed.edit.length() { a.seek(a.ed.edit.length()) }
+}
+
+fn App.select(mut a: App, at: Option<Sel>) needs { Engine } {
+    a.ed.sel = at
+    a.ed.still = false
+    if at is .Some(s) {
+        if s.track is .Zoom && s.i < a.ed.edit.zooms.len() { Engine.still((a.ed.edit.zooms[s.i].a + a.ed.edit.zooms[s.i].b) / 2.0) }
+    }
+}
+
+fn App.add_zoom(mut a: App, t: f64) needs { Engine } {
+    let s = a.ed.edit.source(t)
+    let d = a.ed.info.duration
+    let made: Option<u64> = .None
+    a.change("") { mut e => made = e.add_zoom(s, d) }
+    if made is .Some(i) { a.select(.Some(Sel { track: .Zoom, i })) } else { a.tell("There's already a zoom here.") }
+}
+
+fn App.drag(mut a: App, dx: f64) needs { Engine } {
+    let .Some(h) = a.ed.held else { return }
+    let d = a.ed.info.duration
+    let by = dx / h.per
+    let i = h.at.i
+    if h.at.track is .Clip {
+        if i >= a.ed.edit.clips.len() { return }
+        let speed = a.ed.edit.clips[i].speed
+        let left = h.grip is .Left
+        if h.grip is .Body { return }
+        a.change("drag") { mut e => e.trim_clip(i, left, (if left { h.a } else { h.b }) + by * speed, d) }
+        return
+    }
+    // The block follows the pointer in the finished video, even across a cut.
+    let from = if h.grip is .Right { h.b } else { h.a }
+    let to = a.ed.edit.source(a.ed.edit.output(from) + by)
+    if h.at.track is .Zoom {
+        if i >= a.ed.edit.zooms.len() { return }
+        let (lo, hi) = a.ed.edit.zoom_room(i, d)
+        let (x, y) = vitrine.core.dragged((h.a, h.b), h.grip, to - from, lo, hi)
+        a.change("drag") { mut e => e.zooms[i].a = x; e.zooms[i].b = y }
+    } else {
+        if i >= a.ed.edit.layouts.len() { return }
+        let (lo, hi) = a.ed.edit.layout_room(i, d)
+        let (x, y) = vitrine.core.dragged((h.a, h.b), h.grip, to - from, lo, hi)
+        a.change("drag") { mut e => e.layouts[i].a = x; e.layouts[i].b = y }
+    }
+}
+
+fn App.delete(mut a: App) needs { Engine } {
+    let .Some(s) = a.ed.sel else { return }
+    let i = s.i
+    match s.track {
+        .Clip => {
+            if a.ed.edit.clips.len() < 2 { a.tell("This is the only clip left."); return }
+            a.change("") { mut e => let _ = e.drop_clip(i) }
+        }
+        .Zoom => a.change("") { mut e => let _ = try e.zooms.remove(i) }
+        .Layout => a.change("") { mut e => let _ = try e.layouts.remove(i) }
+    }
+    a.ed.sel = .None
+    a.settle()
+}
+
+/// Cuts a word, or brings it back. With `reach`, does the same to every word from the last one clicked.
+fn App.word(mut a: App, i: u64, reach: bool) needs { Engine } {
+    if i >= a.ed.words.len() { return }
+    let from = if reach { a.ed.word ?? i } else { i }
+    let lo = std.num.min(from, i)
+    let hi = std.num.min(std.num.max(from, i), a.ed.words.len() - 1)
+    let words = a.ed.words.clone()
+    let had = vitrine.core.has_word(a.ed.edit, words, i)
+    let stuck = false
+    a.change("") { mut e =>
+        let (x, _) = vitrine.core.word_span(words, lo)
+        let (_, y) = vitrine.core.word_span(words, hi)
+        if had { stuck = !e.cut(x, y) } else { e.uncut(x, y) }
+    }
+    if stuck { a.tell("This is all that's left of the video.") }
+    a.ed.word = .Some(i)
+    let at = a.ed.edit.output(words[lo].a)
+    a.settle()
+    a.seek(at)
+}
+
+fn App.drop_spans(mut a: App, spans: Vec<(f64, f64)>, none: str) needs { Engine } {
+    if spans.is_empty() { a.tell(none); return }
+    a.change("") { mut e => for (x, y) in spans { let _ = e.cut(x, y) } }
+    a.settle()
+}
+
+// --- Events from the engine ---
+
+fn App.native(mut a: App, kind: i32, n: i64, text: str, mut cmds: ui.Cmds<Msg>) needs { Engine } {
+    match kind {
+        EV_PICKED => if a.phase is .Picking {
+            a.target = std.json.decode<Target>(text) catch { _ => Target {} }
+            a.count_down()
+        }
+        EV_PICK_CANCELLED => if a.phase is .Picking { a.phase = .Ready }
+        EV_STARTED => a.phase = .Live
+        EV_ELAPSED => a.elapsed = n
+        EV_STOPPED => {
+            Engine.mirror("")
+            a.phase = .Rest
+            if n == 1 { a.open_recording(text) } else { a.show() }
+        }
+        EV_RECORD_FAILED => {
+            Engine.mirror("")
+            a.phase = .Rest
+            a.show()
+            a.tell(text)
+        }
+        EV_OPENED => if a.editing {
+            let .Some(o) = Engine.opened() else { a.leave(); a.tell("This recording couldn't be read."); return }
+            let Opened { info, edit, words, fresh } = move o
+            a.ed.info = move info
+            a.ed.words = move words
+            a.ed.edit = move edit
+            if fresh && a.cfg.styled {
+                a.ed.edit = a.ed.edit.dressed(a.cfg.style)
+                Engine.apply(a.ed.edit)
+            }
+            a.ed.peaks = Engine.peaks()
+            a.fit()
+        }
+        EV_OPEN_FAILED => { if a.editing { a.leave() }; a.tell(text) }
+        EV_FRAME => if a.editing { a.ed.t = Engine.time(); a.new_frame = true; a.follow() }
+        EV_STILL => { a.ed.still = true; a.new_still = true }
+        EV_FILM => {}
+        EV_PLAYING => a.ed.playing = n == 1
+        EV_ENDED => a.ed.playing = false
+        EV_VOICE_READY => a.ed.peaks = Engine.peaks()
+        EV_VOICE_FAILED => a.tell(text)
+        EV_WORDS => {
+            a.ed.hearing = false
+            a.ed.words = std.json.decode<Vec<vitrine.core.Word>>(text) catch { _ => [] }
+        }
+        EV_WORDS_FAILED => { a.ed.hearing = false; a.tell(text) }
+        EV_EXPORT_PROGRESS => if a.ed.job is .Running { .. } { a.ed.job = .Running { done: n.to_f64() / 1000.0 } }
+        EV_EXPORT_DONE => a.ed.job = .Done { path: text.clone() }
+        EV_EXPORT_FAILED => a.ed.job = if n == 1 { .None } else { .Failed { why: text.clone() } }
+        EV_CHOSEN => a.chosen(n.to_i32(), text)
+        EV_HOTKEY => if a.phase is .Live || a.phase is .Paused { a.stop(true) } else if a.phase is .Rest { a.show_bar() }
+        EV_MENU_NEW => a.show_bar()
+        EV_MENU_STOP => { if !text.is_empty() { a.tell(text) }; a.stop(true) }
+        EV_MENU_OPEN => if a.phase is .Rest { a.show() }
+        EV_MENU_QUIT => cmds.send(.Quit)
+        EV_OPEN_FILE => if a.phase is .Rest { a.open_recording(text) }
+        EV_SOURCES => { a.access = Engine.access(); a.sources = Engine.sources(false) }
+        EV_LIBRARY => if !a.editing { a.refresh() }
+        EV_SAMPLE => {
+            a.sampling = false
+            if n == 1 { a.open_recording(text) } else { a.tell(text) }
+        }
+        _ => {}
+    }
+}
+
+/// Turns the timeline's page when the playhead runs off it.
+priv fn App.follow(mut a: App) {
+    if !a.ed.playing || a.ed.zoom <= 1.0 { return }
+    let x = (a.ed.t - a.ed.left) * a.per()
+    if x < 0.0 || x > a.lane() { a.ed.left = a.ed.t - 0.05 * a.lane() / a.per(); a.hold_left() }
+}
+
+priv fn App.chosen(mut a: App, what: i32, path: str) needs { Engine } {
+    if what == CHOOSE_EXPORT {
+        if path.is_empty() { a.ed.job = .None; return }
+        a.ed.job = .Running { done: 0.0 }
+        Engine.export(Export { path: path.clone(), format: a.cfg.format.clone(), height: a.cfg.height, fps: a.cfg.fps })
+        return
+    }
+    if path.is_empty() { return }
+    if what == CHOOSE_PICTURE { a.change("") { mut e => choose(mut e, .None, .BgPath, path) } } else { a.open_recording(path) }
+}
+
+fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine, std.sys.Fs } {
+    match move msg {
+        .Native => while Engine.next_event() is .Some(e) { a.native(e.kind, e.n, e.text, mut cmds) }
+        .Tick => {
+            let now = Engine.now_ms()
+            if !a.note.is_empty() && now > a.note_until { a.note = "" }
+            if a.phase is .Count {
+                let gone = (now - a.count_from) / 1000
+                if gone >= 3 { a.record() } else { a.count = 3 - gone.to_u64() }
+            }
+        }
+        .Quit => {
+            if a.phase is .Live || a.phase is .Paused { a.stop(true); a.tell("The recording was saved. Quit again to close Vitrine."); return }
+            if a.editing { Engine.close() }
+            cmds.quit()
+        }
+        .Close => { a.open = false; if a.editing { a.leave() }; Engine.dock(false) }
+        .Resized { w, h, scale } => {
+            a.w = w; a.h = h; a.scale = scale
+            if a.editing { a.hold_left(); a.fit() }
+            a.access = Engine.access()
+        }
+        .Open { path } => a.open_recording(path)
+        .OpenOther => Engine.choose(CHOOSE_RECORDING, "")
+        .Trash { path } => {
+            if Engine.trash(path) { a.tell("Moved to the Trash.") } else { a.tell("That recording couldn't be moved to the Trash.") }
+            a.refresh()
+        }
+        .TurnPage { by } => {
+            let to = a.page.to_i64() + by
+            if to >= 0 && to.to_u64() * PER_PAGE < a.entries.len() { a.page = to.to_u64(); a.new_cards = true }
+        }
+        .Find { path } => Engine.reveal(path)
+        .Sample => if !a.sampling { a.sampling = true; Engine.make_sample() }
+        .Allow { what } => Engine.request(what)
+        .Dismiss => a.note = ""
+
+        .NewRecording => a.show_bar()
+        .CloseBar => a.close_bar()
+        .Record { kind } => { a.menu = .None; a.phone = ""; a.phase = .Picking; Engine.pick(kind) }
+        .RecordPhone { i } => {
+            if i >= a.sources.phones.len() { return }
+            a.phone = a.sources.phones[i].id.clone()
+            a.target = Target { kind: "device", name: a.sources.phones[i].name.clone() }
+            a.count_down()
+        }
+        .Show { menu } => {
+            a.menu = if a.menu == .Some(menu) { .None } else { .Some(menu) }
+            a.access = Engine.access()
+            a.sources = Engine.sources(menu is .Phones)
+        }
+        .UseCamera { id } => {
+            a.cfg.camera = move id
+            a.menu = .None
+            if !a.cfg.camera.is_empty() && a.access.camera != 2 { Engine.request(ASK_CAMERA) }
+            Engine.mirror(a.cfg.camera)
+            a.save()
+        }
+        .UseMic { id } => {
+            a.cfg.mic = move id
+            a.menu = .None
+            if !a.cfg.mic.is_empty() && a.access.mic != 2 { Engine.request(ASK_MIC) }
+            a.save()
+        }
+        .SystemSound => { a.cfg.system = !a.cfg.system; a.save() }
+        .Shortcuts => {
+            a.cfg.shortcuts = !a.cfg.shortcuts
+            if a.cfg.shortcuts && !a.access.keys { Engine.request(ASK_KEYS) }
+            a.save()
+        }
+        .Countdown => { a.cfg.countdown = !a.cfg.countdown; a.save() }
+        .RecordFps { fps } => { a.cfg.record_fps = fps; a.save() }
+        .StartNow => if a.phase is .Count { a.record() }
+        .Pause => if a.phase is .Live { a.phase = .Paused; Engine.pause(true) } else if a.phase is .Paused { a.phase = .Live; Engine.pause(false) }
+        .Stop => a.stop(true)
+        .Discard => a.stop(false)
+
+        .Back => a.leave()
+        .Rename { title } => { a.ed.info.title = move title; Engine.rename(a.ed.path, a.ed.info.title) }
+        .Undo => if a.ed.history.undo(a.ed.edit) is .Some(e) { a.ed.edit = move e; Engine.apply(a.ed.edit); a.settle() }
+        .Redo => if a.ed.history.redo(a.ed.edit) is .Some(e) { a.ed.edit = move e; Engine.apply(a.ed.edit); a.settle() }
+        .PlayPause => {
+            if !a.ed.shown { return }
+            if !a.ed.playing && a.ed.t >= a.ed.edit.length() - 0.05 { a.seek(0.0) }
+            a.ed.playing = !a.ed.playing
+            Engine.play(a.ed.playing)
+        }
+        .Seek { t } => a.seek(t)
+        .Step { by } => a.seek(a.ed.t + by)
+        .Split => {
+            let t = a.ed.t
+            let done = false
+            a.change("") { mut e => done = e.split(t) }
+            if !done { a.tell("There's already a cut here.") }
+        }
+        .AddZoom => a.add_zoom(a.ed.t)
+        .AddZoomAt { x } => a.add_zoom(a.second_at(x))
+        .AddLayoutAt { x } => {
+            let s = a.ed.edit.source(a.second_at(x))
+            let d = a.ed.info.duration
+            let made: Option<u64> = .None
+            a.change("") { mut e => made = e.add_layout(s, "camera", d) }
+            if made is .Some(i) { a.select(.Some(Sel { track: .Layout, i })) }
+        }
+        .AutoZoom => {
+            let zooms = Engine.auto_zoom()
+            if zooms.is_empty() { a.tell("There are no clicks to zoom in on."); return }
+            a.change("") { mut e => e.zooms = zooms.clone() }
+            a.ed.sel = .None
+        }
+        .Delete => a.delete()
+        .Select { at } => a.select(at)
+        .Grab { at, grip } => {
+            let e = a.ed.edit
+            let (x, y) = match at.track {
+                .Clip => if at.i < e.clips.len() { (e.clips[at.i].a, e.clips[at.i].b) } else { return }
+                .Zoom => if at.i < e.zooms.len() { (e.zooms[at.i].a, e.zooms[at.i].b) } else { return }
+                .Layout => if at.i < e.layouts.len() { (e.layouts[at.i].a, e.layouts[at.i].b) } else { return }
+            }
+            a.ed.held = .Some(Held { at, grip, a: x, b: y, per: a.per() })
+            if a.ed.sel != .Some(at) { a.select(.Some(at)) }
+        }
+        .Drag { dx } => a.drag(dx)
+        .Rest => {
+            a.ed.history.rest()
+            if a.ed.held is .Some(_) { a.ed.held = .None; a.settle() }
+        }
+        .Wheel { dx, dy, x, magnify } => {
+            if magnify { a.magnify(std.f64.exp(dy * 0.01), x) }
+            else { a.ed.left -= (dx + dy) / a.per(); a.hold_left() }
+        }
+        .Magnify { by } => {
+            let x = vitrine.core.clamp((a.ed.t - a.ed.left) * a.per(), 0.0, a.lane())
+            a.magnify(by, x)
+        }
+        .Turn { tab } => { a.ed.tab = tab; a.ed.sel = .None }
+        .Set { field, value } => { let sel = a.ed.sel; a.change("$field") { mut e => set_number(mut e, sel, field, value) }; if field is .ClipSpeed { a.settle() } }
+        .Flip { field } => { let sel = a.ed.sel; a.change("") { mut e => flip(mut e, sel, field) } }
+        .Pick { field, what } => { let sel = a.ed.sel; a.change("") { mut e => choose(mut e, sel, field, what) } }
+        .Aim { x, y } => if picked(a.ed.sel, .Zoom) is .Some(i) {
+            if i < a.ed.edit.zooms.len() { a.change("aim") { mut e => e.zooms[i].follow = false; e.zooms[i].x = x; e.zooms[i].y = y } }
+        }
+        .ChoosePicture => Engine.choose(CHOOSE_PICTURE, "")
+        .KeepLook => {
+            a.cfg.styled = true
+            a.cfg.style = vitrine.core.Edit { clips: [], zooms: [], layouts: [], ..a.ed.edit.clone() }
+            a.save()
+            a.tell("New recordings will start with this look.")
+        }
+        .Word { i, reach } => a.word(i, reach)
+        .Transcribe => if !a.ed.hearing { a.ed.hearing = true; Engine.transcribe() }
+        .DropFillers => {
+            let spans: Vec<(f64, f64)> = []
+            for i in vitrine.core.fillers(a.ed.edit, a.ed.words) { spans.push(vitrine.core.word_span(a.ed.words, i)) }
+            a.drop_spans(spans, "There are no filler words to remove.")
+        }
+        .DropPauses => a.drop_spans(vitrine.core.pauses(a.ed.edit, a.ed.words), "There are no long pauses to shorten.")
+
+        .Sheet { on } => {
+            if a.ed.job is .Running { .. } || a.ed.job is .Asking { return }
+            if on && a.ed.playing { a.ed.playing = false; Engine.play(false) }
+            a.ed.sheet = on
+            a.ed.job = .None
+        }
+        .Format { format } => { a.cfg.format = move format; a.save() }
+        .Height { height } => { a.cfg.height = height; a.save() }
+        .ExportFps { fps } => { a.cfg.fps = fps; a.save() }
+        .Export => {
+            if a.ed.job is .Running { .. } || a.ed.job is .Asking { return }
+            a.ed.job = .Asking
+            Engine.choose(CHOOSE_EXPORT, "${vitrine.core.file_name(a.ed.info.title)}.${extension(a.cfg.format)}")
+        }
+        .CancelExport => Engine.export_cancel()
+        .Reveal => if a.ed.job is .Done { path } { Engine.reveal(path) }
+        .CopyFile => if a.ed.job is .Done { path } { Engine.copy_file(path); a.tell("Copied. You can paste the file into another app.") }
+    }
+}
+
+pub fn extension(format: str) -> str { if format == "prores" { "mov" } else if format == "gif" { "gif" } else { "mp4" } }

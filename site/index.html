@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vitrine: a screen recorder for Mac that edits as it goes</title>
+<meta name="description" content="Record your screen, and get a video that already looks edited. Free and open source, and everything stays on your Mac.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="canonical" href="https://cloudyonthemic.github.io/vitrine/">
+<link rel="icon" href="media/favicon.png"><link rel="apple-touch-icon" href="media/touch.png">
+<meta property="og:title" content="Vitrine"><meta property="og:description" content="Record your screen. It comes out edited. Free and open source, for Mac.">
+<meta property="og:image" content="https://cloudyonthemic.github.io/vitrine/media/card.png"><meta property="og:url" content="https://cloudyonthemic.github.io/vitrine/"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="style.css">
+<script src="main.js" defer></script>
+</head>
+<body class="home">
+<a class="skip" href="#main">Skip to the page</a>
+{{header}}
+<main id="main">
+
+<section class="hero">
+  <div class="wrap intro">
+    <h1>Record your screen. It&nbsp;comes out edited.</h1>
+    <div class="ask">
+      <p>Vitrine zooms in where you click, smooths the pointer and sets it all on a background. Then you change what you like.</p>
+      <p class="get"><a class="button" href="{{download}}">Download for Mac</a> <a class="quiet" href="{{repo}}">View the code</a></p>
+      <p class="fine">Free and open source. Version {{version}}, 5 MB. Needs Apple silicon and macOS 26 or later.</p>
+    </div>
+  </div>
+  <div class="stage" id="stage">
+    <canvas class="light" width="48" height="32" aria-hidden="true"></canvas>
+    <div class="frame">
+      <video src="media/lapis.mp4" poster="media/poster.webp" muted loop playsinline autoplay preload="auto" aria-label="A gallery app being used. The view zooms in on each click, captions follow the voice, and a presenter sits in the corner."></video>
+      <button class="play" type="button" aria-label="Pause the video"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="pause" d="M6 4h3v12H6zM11 4h3v12h-3z"/><path class="go" d="M6 3.5 16 10 6 16.5z"/></svg></button>
+    </div>
+  </div>
+  <div class="wrap papers">
+    <p id="paper-label">Made in Vitrine. Try it on another wallpaper:</p>
+    <div class="swatches" role="group" aria-labelledby="paper-label">{{swatches}}</div>
+  </div>
+</section>
+
+<section class="wrap compare-part">
+  <div class="words-of">
+    <h2>Drag across to see what it did</h2>
+    <p>On the left is the recording as it was made. On the right is the same recording the moment the editor opened, before anyone touched it.</p>
+  </div>
+  <div class="compare" id="compare" style="--at:50%">
+    <video class="after" src="media/auto.mp4" muted loop playsinline preload="metadata" aria-label="The same recording in Vitrine, zoomed and on a background"></video>
+    <div class="before"><video src="media/raw.mp4" poster="media/raw.webp" muted loop playsinline preload="metadata" aria-label="The plain screen recording"></video></div>
+    <div class="divider" aria-hidden="true"><span></span></div>
+    <input type="range" min="0" max="100" value="50" aria-label="How much of the plain recording to show">
+  </div>
+</section>
+
+<section class="editor-part">
+  <div class="wrap words-of">
+    <h2>Then make it yours</h2>
+    <p>The timeline is a strip of film with your voice drawn over it. Every zoom on it can be moved, resized, aimed or thrown away.</p>
+  </div>
+  <img class="shot" src="images/editor.webp" width="1600" height="1040" loading="lazy" alt="The editor: the video in the middle, its look on the right, and the timeline below">
+  <dl class="wrap facts">
+    <div><dt>Pointer</dt><dd>Recorded apart from the picture, so you can resize it, smooth it or restyle it afterwards. It still lands exactly on its clicks.</dd></div>
+    <div><dt>Camera</dt><dd>Moves out of the pointer’s way. Fill the frame with it, put it beside the screen, or stand in front.</dd></div>
+    <div><dt>Backgrounds</dt><dd>Twelve wallpapers named after pigments, any colour, or your own picture.</dd></div>
+    <div><dt>Shapes</dt><dd>16:9, 4:3, 1:1, 4:5 and 9:16. The zooms adapt to each.</dd></div>
+    <div><dt>Sound</dt><dd>Your voice and the Mac’s sound on separate tracks, with noise removal and levelling.</dd></div>
+    <div><dt>Export</dt><dd>MP4, HEVC, ProRes or GIF, up to 4K at 60 frames a second.</dd></div>
+  </dl>
+</section>
+
+<section class="wrap cut-part">
+  <div class="words-of">
+    <h2>Cut the video by its words</h2>
+    <p>Your Mac writes down what you said. Click a word here to cut it, and click it again to bring it back.</p>
+  </div>
+  <div class="cutter" id="cutter">
+    <p class="script" aria-label="Transcript"></p>
+    <div class="strip" aria-hidden="true"></div>
+    <div class="cut-foot">
+      <button class="plain" type="button" data-do="um">Remove “um”</button>
+      <button class="plain" type="button" data-do="all" disabled>Bring everything back</button>
+      <output aria-live="polite">0:16.0</output>
+    </div>
+  </div>
+</section>
+
+<section class="wrap private">
+  <h2>It never leaves your&nbsp;Mac.</h2>
+  <div>
+    <p>Vitrine has no account, no server and no analytics. Recording, transcribing and removing what’s behind you all happen on your Mac, and the code is there for anyone to check.</p>
+    <p><a href="docs/privacy/">What it saves, and where</a></p>
+  </div>
+</section>
+
+<section class="wrap install" id="install">
+  <div>
+    <h2>Install it</h2>
+    <ol>
+      <li><b>Drag it to Applications.</b> <a href="{{download}}">Download Vitrine</a> and open the file first.</li>
+      <li><b>Open it, and click Done.</b> macOS says it can’t check the app. We don’t pay for an Apple Developer ID, so that’s expected.</li>
+      <li><b>Click Open Anyway</b> in System Settings, under Privacy &amp; Security. You do this once for each version.</li>
+      <li><b>Allow screen recording</b> when Vitrine asks, and reopen it.</li>
+    </ol>
+    <p>You can also <a href="docs/build/">build it yourself</a>, or read <a href="docs/install/">the steps in full</a>.</p>
+  </div>
+  <img src="images/installer.webp" width="1280" height="856" loading="lazy" alt="The installer window: Vitrine on the left, the Applications folder on the right, and a glass arrow between them">
+</section>
+
+<section class="last">
+  <img src="media/glass.webp" width="1920" height="1200" loading="lazy" alt="">
+  <div>
+    <h2>Record something</h2>
+    <p class="get"><a class="button" href="{{download}}">Download for Mac</a> <a class="quiet" href="docs/">Read the docs</a></p>
+    <p class="fine">Version {{version}} is new. Real cameras, live microphones and iPhones haven’t been tested yet, so <a href="{{repo}}/issues">tell us</a> what breaks.</p>
+  </div>
+</section>
+</main>
+{{footer}}
+</body>
+</html>

@@ -1,0 +1,272 @@
+/// The strip at the bottom of the editor: a ruler to scrub, the clips, the zooms and the camera layouts.
+namespace vitrine
+
+priv const CLIP_H: f32 = 58.0
+priv const ROW_H: f32 = 28.0
+priv const WAVE_H: f32 = 22.0
+priv const GRIP: f32 = 8.0
+
+/// A block and where it shows, in points from the left edge of the timeline.
+@derive(Copy)
+priv struct Spot { i: u64, x: f32, w: f32, begins: bool, ends: bool }
+
+/// The visible part of `a` to `b` seconds of finished video.
+priv fn spot(app: App, i: u64, a: f64, b: f64) -> Option<Spot> {
+    let per = app.per()
+    let lane = app.lane()
+    let x0 = (a - app.ed.left) * per
+    let x1 = (b - app.ed.left) * per
+    if x1 <= 0.5 || x0 >= lane - 0.5 || x1 - x0 < 0.5 { return .None }
+    let from = std.f64.max(x0, 0.0)
+    .Some(Spot { i, x: from.to_f32(), w: (std.f64.min(x1, lane) - from).to_f32(), begins: x0 >= 0.0, ends: x1 <= lane })
+}
+
+/// A part of a block that can be dragged: one of its ends, or its middle.
+priv fn grip(mut v: ui.View<Msg>, key: str, label: str, at: Sel, part: vitrine.core.Grip, w: ui.Sizing, mark: Option<u32>) {
+    v.stack(key, ui.Box { w, h: .Fill }) { mut v =>
+        let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), bg: .Some(ui.Color.clear()) })
+        v.button_box("hold", label, .Fill, .Fill, st, .Select { at: .Some(at) })
+        v.on_drag { ev => match ev.kind {
+            .Start => .Some(.Grab { at, grip: part })
+            .Move => .Some(.Drag { dx: ev.dx.to_f64() })
+            _ => .Some(.Rest)
+        } }
+        if mark is .Some(ink) {
+            v.row("marks", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                let line = v.style(ui.Style { corners: .Capsule, bg: .Some(c(ink)) })
+                block(mut v, "mark", .Fixed(3.0), .Fixed(14.0), line)
+            }
+        }
+    }
+}
+
+/// The recording's own pictures along a clip, darkened towards the bottom where the sound is.
+priv fn film(a: App, tiles: [Tile], s: Spot, on: bool, mut v: ui.View<Msg>) {
+    v.row("film", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        for k in 0..tiles.len() {
+            let t = tiles[k]
+            if t.clip != s.i { continue }
+            let st = v.style(ui.Style { clip_children: true, bg: .Some(light(0.03)) })
+            v.row_ix(k, ui.Box { style: st, w: .Fixed(t.w), h: .Fill, justify: if t.late { .End } else { .Start } }) { mut v =>
+                if a.film_at(t.ms) is .Some(slot) { picture(mut v, "frame", slot, TILE_W, CLIP_H, 0.0) }
+            }
+        }
+    }
+    let low = if a.ed.peaks.is_empty() { 0.30f32 } else { 0.82 }
+    let veil = v.style(ui.Style { gradient: .Some(ui.Gradient { from: shade(if on { 0.10 } else { 0.30 }), to: shade(low), vertical: true }) })
+    v.col("veil", ui.Box { style: veil, w: .Fill, h: .Fill }) { mut v => v.decorative() }
+}
+
+priv fn waveform(a: App, clip: vitrine.core.Clip, s: Spot, ink: ui.Color, mut v: ui.View<Msg>) {
+    if a.ed.peaks.is_empty() || s.w < 12.0 { return }
+    let start = a.ed.left + s.x.to_f64() / a.per()
+    let from = clip.a + (start - a.ed.edit.start_of(s.i)) * clip.speed
+    let per = a.per() / clip.speed
+    let peaks = a.ed.peaks
+    v.canvas("wave", ui.Size { w: s.w, h: WAVE_H }) { mut g, _t =>
+        let n = (s.w / 3.0).to_u64()
+        for k in 0..n {
+            let x = k.to_f32() * 3.0 + 1.5
+            let i0 = std.f64.max((from + (x.to_f64() - 1.5) / per) * 50.0, 0.0).to_u64()
+            let i1 = std.f64.max((from + (x.to_f64() + 1.5) / per) * 50.0, 0.0).to_u64()
+            let p: f32 = 0.0
+            for i in i0..std.num.min(std.num.min(i1 + 1, i0 + 64), peaks.len()) { p = std.f32.max(p, peaks[i]) }
+            let half = std.f32.max(p * WAVE_H * 0.46, 0.5)
+            g.line(ui.canvas.Pt.new(x, WAVE_H / 2.0 - half), ui.canvas.Pt.new(x, WAVE_H / 2.0 + half), ui.canvas.StrokeStyle { width: 1.5, ink })
+        }
+    }
+}
+
+priv fn clips(a: App, mut v: ui.View<Msg>) {
+    let tiles = a.tiles()
+    v.row("clips", ui.Box { h: .Fixed(CLIP_H) }) { mut v =>
+        let e = a.ed.edit
+        let t: f64 = 0.0
+        for i in 0..e.clips.len() {
+            let clip = e.clips[i]
+            let b = t + clip.length()
+            if spot(a, i, t, b) is .Some(s) {
+                let at = Sel { track: .Clip, i }
+                let on = a.ed.sel == .Some(at)
+                let w = std.f32.max(s.w - if s.ends && i + 1 < e.clips.len() { 3.0 } else { 0.0 }, 1.0)
+                let st = v.style(ui.Style { bg: .Some(shade(0.4)), radius: 10.0, squircle: true, clip_children: true })
+                v.stack_ix(i, ui.Box { style: st, w: .Fixed(w), h: .Fill }) { mut v =>
+                    film(a, tiles, s, on, mut v)
+                    v.col("sound", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { bottom: 3.0 } }) { mut v => v.decorative(); waveform(a, clip, s, ui.Color.from_rgb(0xFFFFFF, if on { 0.95 } else { 0.72 }), mut v) }
+                    if clip.speed != 1.0 && w > 60.0 {
+                        v.row("speed", ui.Box { pad: ui.Insets { left: if on { 18.0 } else { 7.0 }, top: 6.0 } }) { mut v =>
+                            v.decorative()
+                            let tag = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(BG, 0.80)), radius: 6.0, squircle: true })
+                            v.row("tag", ui.Box { style: tag, w: .Hug, pad: ui.Insets.xy(6.0, 2.0) }) { mut v => say(mut v, "x", "${vitrine.core.short_number(clip.speed)}×", 11.0, ui.FACE_SEMIBOLD, INK) }
+                        }
+                    }
+                    let rim = v.style(ui.Style { radius: 10.0, squircle: true, border_w: if on { 2.0 } else { 0.5 }, border: .Some(if on { c(LIT) } else { light(0.10) }), blocks_input: false })
+                    v.col("rim", ui.Box { style: rim, w: .Fill, h: .Fill }) { mut v => v.decorative() }
+                    v.row("grips", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        if s.begins && w > 24.0 { grip(mut v, "left", "Trim the start of clip ${i + 1}", at, .Left, .Fixed(GRIP + 4.0), if on { .Some(LIT) } else { .None }) }
+                        grip(mut v, "body", "Clip ${i + 1}", at, .Body, .Fill, .None)
+                        if s.ends && w > 24.0 { grip(mut v, "right", "Trim the end of clip ${i + 1}", at, .Right, .Fixed(GRIP + 4.0), if on { .Some(LIT) } else { .None }) }
+                    }
+                }
+                if w < s.w { v.spacer("cut$i", .Fixed(s.w - w), .Fixed(1.0)) }
+            }
+            t = b
+        }
+    }
+}
+
+/// A row of blocks that can be moved. Clicking where there is none makes one.
+priv fn blocks(a: App, mut v: ui.View<Msg>, key: str, track: Track, spots: Vec<Spot>, names: Vec<str>, icon: str, empty: str) {
+    let lane = v.style(ui.Style { bg: .Some(shade(0.26)), hover_bg: .Some(light(0.014)), radius: 8.0, squircle: true })
+    v.stack(key, ui.Box { h: .Fixed(ROW_H) }) { mut v =>
+        v.row("add", ui.Box { style: lane, w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: 10.0 } }) { mut v =>
+            if spots.is_empty() { say(mut v, "hint", empty, 12.0, ui.FACE_REGULAR, FAINT) }
+        }
+        v.on_input { move ev => match ev.kind {
+            .Down { .. } => .Send(if track is .Zoom { .AddZoomAt { x: ev.x.to_f64() } } else { .AddLayoutAt { x: ev.x.to_f64() } })
+            _ => .Pass
+        } }
+        let through = v.style(ui.Style { blocks_input: false })
+        v.row("row", ui.Box { style: through, w: .Fill, h: .Fill }) { mut v =>
+            let x: f32 = 0.0
+            for s in spots {
+                let at = Sel { track, i: s.i }
+                let on = a.ed.sel == .Some(at)
+                if s.x > x { v.spacer("gap${s.i}", .Fixed(s.x - x), .Fixed(1.0)) }
+                let w = std.f32.max(s.w - 1.0, 2.0)
+                let base = if on { ui.Style { bg: .Some(c(LIT)) } } else { ui.Style { hover_bg: .Some(light(0.11)), ..vitrine.key(8.0, 0.066) } }
+                let st = v.style(ui.Style { radius: 8.0, squircle: true, clip_children: true, ..base })
+                v.stack_ix(s.i, ui.Box { style: st, w: .Fixed(w), h: .Fill }) { mut v =>
+                    v.row("label", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 3.0, pad: ui.Insets { left: 11.0 } }) { mut v =>
+                        v.decorative()
+                        let ink = if on { LIT_INK } else { INK }
+                        if w > 34.0 { symbol(mut v, "icon", icon, 10.5, ink) }
+                        if w > 40.0 + v.measure_text(names[s.i], ui.Font.sized(11.5, ui.FACE_MEDIUM)) { say(mut v, "name", names[s.i], 11.5, ui.FACE_MEDIUM, ink) }
+                    }
+                    v.row("grips", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        let mark: Option<u32> = if on { .Some(LIT_INK) } else { .None }
+                        if s.begins && w > 24.0 { grip(mut v, "left", "Start of ${names[s.i]}", at, .Left, .Fixed(GRIP), mark) }
+                        grip(mut v, "body", names[s.i], at, .Body, .Fill, .None)
+                        if s.ends && w > 24.0 { grip(mut v, "right", "End of ${names[s.i]}", at, .Right, .Fixed(GRIP), mark) }
+                    }
+                }
+                x = s.x + w
+            }
+        }
+    }
+}
+
+priv const RULER_H: f32 = 22.0
+
+priv fn ruler(a: App, mut v: ui.View<Msg>) {
+    let per = a.per()
+    let step = vitrine.core.ruler_step(per)
+    let end = a.ed.left + a.lane() / per
+    let left = a.ed.left
+    let lane = a.lane().to_f32()
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    v.stack("ruler", ui.Box { style: clear, h: .Fixed(RULER_H) }) { mut v =>
+        v.canvas("ticks", ui.Size { w: lane, h: RULER_H }) { mut g, _t =>
+            // Four small steps to each named one.
+            let small = step / 4.0
+            let i = std.f64.max(std.f64.ceil(left / small), 0.0).to_u64()
+            while i.to_f64() * small <= end {
+                let x = ((i.to_f64() * small - left) * per).to_f32()
+                let tall = i % 4 == 0
+                g.line(ui.canvas.Pt.new(x + 0.5, RULER_H - if tall { 7.0 } else { 4.0 }), ui.canvas.Pt.new(x + 0.5, RULER_H - 1.0), ui.canvas.StrokeStyle { width: 1.0, ink: light(if tall { 0.20 } else { 0.08 }) })
+                i += 1
+            }
+        }
+        v.row("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let i = std.f64.max(left / step, 0.0).to_u64()
+            let x: f64 = 0.0
+            while i.to_f64() * step < end {
+                let at = (i.to_f64() * step - left) * per + 5.0
+                if at >= 5.0 {
+                    if at > x { v.spacer("s$i", .Fixed((at - x).to_f32()), .Fixed(1.0)) }
+                    let w = std.f64.min(60.0, a.lane() - at)
+                    let st = v.style(digits(10.5, ui.FACE_REGULAR, DIM))
+                    if w > 30.0 { v.text_box("t$i", if step < 1.0 { vitrine.core.fine_clock(i.to_f64() * step) } else { vitrine.core.clock(i.to_f64() * step) }, .Fixed(w.to_f32()), .Fixed(15.0), st); x = at + w }
+                }
+                i += 1
+            }
+        }
+    }
+    v.on_drag { ev =>
+        if ev.kind is .Cancel || ev.kind is .End { return .Some(.Rest) }
+        .Some(.Seek { t: a.second_at((ev.x - ev.rect.x).to_f64()) })
+    }
+    v.describe_click_label("Timeline ruler")
+}
+
+/// What each track holds, before it.
+priv fn heads(a: App, mut v: ui.View<Msg>) {
+    v.col("heads", ui.Box { w: .Fixed(EDGE - MARGIN), h: .Fill, gap: 6.0 }) { mut v =>
+        v.decorative()
+        gap(mut v, "ruler", RULER_H)
+        head(mut v, "clips", "film", CLIP_H)
+        head(mut v, "zooms", "plus.magnifyingglass", ROW_H)
+        if a.ed.info.has_camera { head(mut v, "layouts", "person.crop.square", ROW_H) }
+    }
+}
+
+priv fn head(mut v: ui.View<Msg>, key: str, icon: str, h: f32) {
+    v.row(key, ui.Box { h: .Fixed(h), align: .Center, justify: .Center }) { mut v => symbol(mut v, "icon", icon, 13.0, FAINT) }
+}
+
+fn draw_timeline(a: App, mut v: ui.View<Msg>) {
+    let e = a.ed.edit
+    let glass = v.style(pane(PANE_ROUND))
+    v.stack("timeline", ui.Box { h: .Fixed(a.timeline_h()), pad: ui.Insets { left: MARGIN, right: MARGIN, bottom: MARGIN } }) { mut v =>
+    v.row("pane", ui.Box { style: glass, w: .Fill, h: .Fill, pad: ui.Insets { top: 8.0, right: EDGE_END - MARGIN, bottom: 12.0 } }) { mut v =>
+        heads(a, mut v)
+        v.stack("lanes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("tracks", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+            ruler(a, mut v)
+            clips(a, mut v)
+            let spots: Vec<Spot> = []
+            let names: Vec<str> = []
+            for i in 0..e.zooms.len() {
+                let z = e.zooms[i]
+                names.push("${vitrine.core.short_number(std.f64.round(z.scale * 10.0) / 10.0)}×")
+                if spot(a, i, e.output(z.a), e.output(z.b)) is .Some(s) { spots.push(s) }
+            }
+            blocks(a, mut v, "zooms", .Zoom, spots, names, "plus.magnifyingglass", if e.zooms.is_empty() { "Click to add a zoom" } else { "" })
+            if a.ed.info.has_camera {
+                let spots: Vec<Spot> = []
+                let names: Vec<str> = []
+                for i in 0..e.layouts.len() {
+                    let l = e.layouts[i]
+                    names.push(match l.kind { "camera" => "Camera", "split" => "Side by side", "cutout" => "In front", "screen" => "Screen only", _ => "Corner" })
+                    if spot(a, i, e.output(l.a), e.output(l.b)) is .Some(s) { spots.push(s) }
+                }
+                blocks(a, mut v, "layouts", .Layout, spots, names, "person.crop.square", if e.layouts.is_empty() { "Click to show the camera differently for a while" } else { "" })
+            }
+        }
+        // The playhead.
+        let x = ((a.ed.t - a.ed.left) * a.per()).to_f32()
+        if x >= -0.5 && x <= a.lane().to_f32() + 0.5 {
+            let through = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.row("playhead", ui.Box { style: through, w: .Fixed(x + 6.0), h: .Fill, justify: .End, pad: ui.Insets { top: 5.0 } }) { mut v =>
+                v.decorative()
+                v.canvas_static("pin", ui.Size { w: 12.0, h: 150.0 }) { mut g =>
+                    let ink = c(LIT)
+                    let far = if a.ed.info.has_camera { 149.0f32 } else { 115.0 }
+                    // A cap that comes to a point, like the mark.
+                    g.line(ui.canvas.Pt.new(6.0, 1.5), ui.canvas.Pt.new(6.0, 8.0), ui.canvas.StrokeStyle { width: 9.0, ink })
+                    g.tri_solid(ui.canvas.Pt.new(1.5, 7.8), ui.canvas.Pt.new(10.5, 7.8), ui.canvas.Pt.new(6.0, 14.5), ink, 0)
+                    g.line(ui.canvas.Pt.new(6.0, 10.0), ui.canvas.Pt.new(6.0, far), ui.canvas.StrokeStyle { width: 1.5, ink })
+                }
+            }
+        }
+    }
+    }
+    }
+    v.on_input { move ev => match ev.kind {
+        .Wheel { dx, dy, .. } => .Send(.Wheel { dx: dx.to_f64(), dy: dy.to_f64(), x: (ev.x - EDGE).to_f64(), magnify: ev.mods.cmd || ev.mods.opt })
+        _ => .Pass
+    } }
+}
