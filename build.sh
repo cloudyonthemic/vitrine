@@ -21,6 +21,9 @@ if [ ! -f "$lib" ] || [ -n "$(find engine/Sources -newer "$lib" -name '*.swift')
     $swift -parse-as-library -static -emit-library -module-name VitrineKit engine/Sources/*.swift -o "$lib"
 fi
 
+# The interface library, which package.lock names. This only downloads it the first time.
+blood pkg fetch
+
 app=${OUT:-build}/Vitrine.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build vitrine.main -o "$app/Contents/MacOS/vitrine"
