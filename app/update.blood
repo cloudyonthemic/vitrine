@@ -1,0 +1,199 @@
+/// New versions of Vitrine: what the updater says, and the sheet that shows it.
+namespace vitrine
+
+/// What the updater is doing. Mirrors `State` in `engine/Updater/Updater.swift`.
+const UP_NONE: i64 = 0
+const UP_CHECKING: i64 = 1
+const UP_FOUND: i64 = 2
+const UP_CURRENT: i64 = 3
+const UP_CHECKED: i64 = 5
+const UP_READY: i64 = 6
+const UP_INSTALLING: i64 = 7
+const UP_FAILED: i64 = 8
+
+/// What the app asks of it.
+pub const UPDATE_LOOK: i32 = 0
+pub const UPDATE_GO: i32 = 1
+pub const UPDATE_LATER: i32 = 2
+pub const UPDATE_SKIP: i32 = 3
+pub const UPDATE_STOP: i32 = 4
+pub const UPDATE_PAGE: i32 = 5
+
+@derive(Eq, Show)
+pub enum Update { None, Checking, Current, Found, Loading { done: f64 }, Checked, Ready, Installing, Failed { why: str } }
+
+/// The new version. The notes are lines, and `size` is of the download in bytes.
+@derive(std.Json, Eq, Show)
+pub struct News { pub version: str = "", pub notes: str = "", pub size: u64 = 0 }
+
+/// Whether an update would interrupt something. It waits until this is over.
+pub fn App.busy(a: App) -> bool { !(a.phase is .Rest) || a.sampling || a.ed.job is .Running { .. } || a.ed.job is .Asking }
+
+/// The lines of the notes, without the marks of a list.
+pub fn News.lines(n: News) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in n.notes.split("\n") {
+        let t = l.trim()
+        if t.starts_with("- ") { out.push(t[2..t.len()].clone()) } else if !t.is_empty() { out.push(t.clone()) }
+    }
+    out
+}
+
+fn App.updating(mut a: App, n: i64, text: str) needs { Engine } {
+    let asked = (n >> 8) == 1
+    let what = n & 255
+    if what == UP_CHECKING { a.up = .Checking }
+    else if what == UP_FOUND {
+        a.news = std.json.decode<News>(text) catch { _ => News {} }
+        a.up = .Found
+        if !asked { a.up_sheet = false }
+    }
+    else if what == UP_CURRENT { a.up = .Current; a.news = News {} }
+    else if what == UP_CHECKED { a.up = .Checked }
+    else if what == UP_READY { a.up = .Ready; if !a.busy() { Engine.update(UPDATE_GO) } }
+    else if what == UP_INSTALLING { a.up = .Installing }
+    else if what == UP_FAILED {
+        if a.up_sheet { a.up = .Failed { why: text.clone() } }
+        else { a.up = if a.news.version.is_empty() { .None } else { .Found }; a.tell("Vitrine couldn't update. $text") }
+    }
+    // It has finished. What it said last stays, and the news of a version that can still be had.
+    else if what == UP_NONE && !(a.up is .Current || a.up is .Failed { .. } || a.up is .Found) { a.up = if a.news.version.is_empty() { .None } else { .Found } }
+}
+
+/// Looks for a new version and shows the answer.
+fn App.look_for_update(mut a: App) needs { Engine } {
+    if a.phase is .Ready { a.close_bar() } else if a.phase is .Rest { a.show() } else { return }
+    a.up_sheet = true
+    if a.up is .None || a.up is .Current || a.up is .Found || a.up is .Failed { .. } { a.up = .Checking; Engine.update(UPDATE_LOOK) }
+}
+
+/// Puts the sheet away. A download goes on without it, and an offer is kept for later.
+fn App.put_update_away(mut a: App) needs { Engine } {
+    a.up_sheet = false
+    if a.up is .Found { Engine.update(UPDATE_LATER) }
+    if a.up is .Checking { Engine.update(UPDATE_STOP); a.up = if a.news.version.is_empty() { .None } else { .Found } }
+    if a.up is .Current || a.up is .Failed { .. } { a.up = if a.news.version.is_empty() { .None } else { .Found } }
+}
+
+/// The button at the top of the library while there's something to say.
+fn update_button(a: App, mut v: ui.View<Msg>) {
+    match a.up {
+        .Found => action(mut v, "update", "Vitrine ${a.news.version} is ready", "arrow.down.circle", .Plain, .Hug, .LookForUpdate)
+        .Loading { done } => action(mut v, "update", "Updating, ${vitrine.core.percent(done)}", "arrow.down.circle", .Plain, .Hug, .LookForUpdate)
+        .Ready => action(mut v, "update", "Reopen to update", "arrow.clockwise", .Plain, .Hug, .FinishUpdate)
+        _ => {}
+    }
+}
+
+priv const UPDATE_W: f32 = 460.0
+/// More notes than this wouldn't fit in the smallest window.
+priv const MOST_NOTES: u64 = 7
+
+priv fn update_head(mut v: ui.View<Msg>, title: str, more: str) {
+    v.row("head", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+        let st = v.style(ui.Style { ..key(13.0, RAISED) })
+        v.col("mark", ui.Box { style: st, w: .Fixed(52.0), h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v => v.decorative(); logo(mut v, "logo", 25.0, INK) }
+        v.col("words", ui.Box { gap: 3.0 }) { mut v =>
+            heading(mut v, "title", title, 20.0)
+            note(mut v, "more", more)
+        }
+    }
+}
+
+priv fn progress(mut v: ui.View<Msg>, done: f64) {
+    let r = v.spring("done", done.to_f32(), motion.REFLOW)
+    let track = v.style(ui.Style { corners: .Capsule, bg: .Some(shade(SUNK)) })
+    let fill = v.style(ui.Style { corners: .Capsule, bg: .Some(c(LIT)) })
+    v.row("track", ui.Box { style: track, h: .Fixed(8.0) }) { mut v => block(mut v, "fill", .Fixed(std.f32.max((UPDATE_W - 48.0) * r, 8.0)), .Fill, fill) }
+}
+
+fn megabytes(n: u64) -> str { "${std.num.max((n + 500000) / 1000000, 1)} MB" }
+
+fn draw_update(a: App, mut v: ui.View<Msg>) {
+    if !a.up_sheet || a.up is .None { return }
+    let dim = v.style(ui.Style { overlay: true, bg: .Some(shade(0.46)), fade_enter: true, fade_exit: true })
+    v.stack("update-cover", ui.Box { style: dim, w: .Fill, h: .Fill }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .PutUpdateAway)
+        let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+        v.rect("away", ui.Box { style: clear, w: .Fill, h: .Fill })
+        v.on_click(.PutUpdateAway)
+        v.decorative()
+        let through = v.style(ui.Style { blocks_input: false })
+        v.col("center", ui.Box { style: through, w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let st = v.style(ui.Style { pad: ui.Insets.all(24.0), fade_enter: true, enter_dy: 12.0, ..floating(24.0) })
+            v.col("sheet", ui.Box { style: st, w: .Fixed(UPDATE_W), gap: 10.0 }) { mut v =>
+                v.describe_dialog()
+                match a.up {
+                    .Checking => {
+                        update_head(mut v, "Looking for updates…", "You have Vitrine ${a.version}.")
+                        gap(mut v, "g1", 10.0)
+                        v.row("buttons", ui.Box { justify: .End }) { mut v => push_button(mut v, "cancel", "Cancel", .Plain, .Hug, .PutUpdateAway) }
+                    }
+                    .Found => {
+                        update_head(mut v, "Vitrine ${a.news.version} is ready", "You have ${a.version}. The download is ${megabytes(a.news.size)}.")
+                        let lines = a.news.lines()
+                        if lines.len() > 0 {
+                            gap(mut v, "g1", 6.0)
+                            v.col("notes", ui.Box { gap: 7.0 }) { mut v =>
+                                for i in 0..std.num.min(lines.len(), MOST_NOTES) {
+                                    v.row_ix(i, ui.Box { gap: 9.0 }) { mut v =>
+                                        say(mut v, "dot", "•", 13.0, ui.FACE_REGULAR, FAINT)
+                                        let t = v.style(type_of(13.0, ui.FACE_REGULAR, INK))
+                                        v.text("line", lines[i], t)
+                                    }
+                                }
+                                if lines.len() > MOST_NOTES { note(mut v, "rest", "And ${lines.len() - MOST_NOTES} more.") }
+                            }
+                        }
+                        gap(mut v, "g2", 10.0)
+                        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            push_button(mut v, "skip", "Skip this version", .Plain, .Hug, .SkipUpdate)
+                            v.space()
+                            push_button(mut v, "later", "Later", .Plain, .Hug, .PutUpdateAway)
+                            push_button(mut v, "go", "Update and reopen", .Main, .Hug, .GoUpdate)
+                        }
+                    }
+                    .Loading { done } => {
+                        update_head(mut v, "Downloading Vitrine ${a.news.version}", "You can keep working. Vitrine reopens when it's ready.")
+                        gap(mut v, "g1", 8.0)
+                        progress(mut v, done)
+                        gap(mut v, "g2", 4.0)
+                        v.row("buttons", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                            let n = v.style(digits(13.0, ui.FACE_MEDIUM, DIM))
+                            v.text_box("percent", vitrine.core.percent(done), .Hug, .Hug, n)
+                            v.space()
+                            push_button(mut v, "cancel", "Cancel", .Plain, .Hug, .StopUpdate)
+                            push_button(mut v, "hide", "Hide", .Plain, .Hug, .PutUpdateAway)
+                        }
+                    }
+                    .Ready => {
+                        update_head(mut v, "Vitrine ${a.news.version} is downloaded", "It waits until you've finished what you're doing.")
+                        gap(mut v, "g1", 10.0)
+                        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                            push_button(mut v, "later", "Later", .Plain, .Hug, .PutUpdateAway)
+                            push_button(mut v, "go", "Reopen to update", .Main, .Hug, .FinishUpdate)
+                        }
+                    }
+                    .Current => {
+                        update_head(mut v, "You're up to date", "Vitrine ${a.version} is the newest version.")
+                        gap(mut v, "g1", 10.0)
+                        v.row("buttons", ui.Box { justify: .End }) { mut v => push_button(mut v, "done", "Done", .Main, .Hug, .PutUpdateAway) }
+                    }
+                    .Failed { why } => {
+                        update_head(mut v, "Vitrine couldn't update", why)
+                        gap(mut v, "g1", 10.0)
+                        v.row("buttons", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+                            push_button(mut v, "page", "Download it yourself", .Plain, .Hug, .UpdatePage)
+                            push_button(mut v, "done", "Done", .Main, .Hug, .PutUpdateAway)
+                        }
+                    }
+                    _ => {
+                        update_head(mut v, "Installing Vitrine ${a.news.version}", "Vitrine closes and opens again by itself.")
+                        gap(mut v, "g1", 8.0)
+                        progress(mut v, 1.0)
+                    }
+                }
+            }
+        }
+    }
+}

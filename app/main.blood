@@ -94,6 +94,7 @@ pub fn main() -> u8 {
         }
         a.load()
         a.note_until = 8000 + Engine.now_ms()
+        a.greet()
         let r = ui.app.Runner.open<Win, Msg>()
         defer r.close()
         r.set_quit_policy(.Explicit)

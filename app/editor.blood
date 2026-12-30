@@ -200,7 +200,7 @@ priv fn shortcuts(mut v: ui.View<Msg>) {
 fn draw_editor(a: App, mut v: ui.View<Msg>) {
     spill(a, mut v)
     v.col("editor", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if !a.ed.sheet { shortcuts(mut v) }
+        if !a.ed.sheet && !a.up_sheet { shortcuts(mut v) }
         top(a, mut v)
         v.row("upper", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.col("left", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -218,6 +218,7 @@ fn draw_main(a: App, mut v: ui.View<Msg>) {
     let root = v.style(ui.Style { bg: .Some(smoke(a.main_glass)) })
     v.stack("root", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
         if a.editing { draw_editor(a, mut v) } else { draw_library(a, mut v) }
+        draw_update(a, mut v)
         draw_note(a, mut v)
     }
 }

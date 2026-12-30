@@ -163,7 +163,7 @@ fn backdrop(mut v: ui.View<Msg>, key: str, slot: u32, x: f32, y: f32, w: f32, h:
 priv const ASK_H: f32 = 78.0
 
 /// The title bar. The page scrolls under it, and goes dark there.
-priv fn library_top(mut v: ui.View<Msg>) {
+priv fn library_top(a: App, mut v: ui.View<Msg>) {
     let shade = ui.Gradient { from: ui.Color.from_rgb(BG, 0.94), to: ui.Color.from_rgb(BG, 0.0), vertical: true }
     let under = v.style(ui.Style { overlay: true, blocks_input: false, gradient: .Some(shade) })
     v.col("shade", ui.Box { style: under, w: .Fill, h: .Fixed(TOP + 12.0) }) { mut v => v.decorative() }
@@ -172,6 +172,7 @@ priv fn library_top(mut v: ui.View<Msg>) {
         logo(mut v, "logo", 15.0, INK)
         say(mut v, "name", "Vitrine", 14.0, ui.FACE_SEMIBOLD, INK)
         v.space()
+        update_button(a, mut v)
         action(mut v, "new", "New recording", "record.circle", .Main, .Hug, .NewRecording)
     }
 }
@@ -183,6 +184,10 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
         let w = std.f32.min(a.w, a.h * 1.32)
         if a.art_ready { backdrop(mut v, "art", SLOT_ART, a.w / 2.0, a.h * 0.355, w, w * 0.625, 1.0) }
         welcome(a, mut v)
+        if a.up is .Found || a.up is .Loading { .. } || a.up is .Ready {
+            let st = v.style(ui.Style { overlay: true, blocks_input: false })
+            v.row("top", ui.Box { style: st, w: .Fill, h: .Fixed(TOP), align: .Center, justify: .End, pad: ui.Insets { right: 14.0 } }) { mut v => update_button(a, mut v) }
+        }
         return
     }
     let first = a.page == 0
@@ -227,7 +232,7 @@ fn draw_library(a: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    library_top(mut v)
+    library_top(a, mut v)
 }
 
 /// A short message over the bottom of the window.

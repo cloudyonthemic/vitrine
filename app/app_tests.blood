@@ -58,6 +58,8 @@ priv layer QuietEngine: Engine {
     fn copy_file(_path: str) {}
     fn dock(_on: bool) {}
     fn screen() -> [f32; 5] { [0.0, 0.0, 1440.0, 900.0, 2.0] }
+    fn update(_what: i32) {}
+    fn version() -> str { "1.0.0" }
 }
 
 /// The app in a window of 1280 by 820 points, and the messages that its controls have sent.
@@ -372,5 +374,96 @@ test "damaged settings are reset, and say so" {
         let a = App { dir: "/s" }
         a.load()
         assert a.cfg == Config {} && !a.note.is_empty()
+    }
+}
+
+priv fn says(mut a: App, state: i64, text: str) needs { Engine, std.sys.Fs } {
+    let cmds = ui.Cmds.new<Msg>()
+    a.native(EV_UPDATE, state, text, mut cmds)
+}
+priv const ASKED: i64 = 256
+priv const NEW: str = "{\"version\":\"1.1.0\",\"notes\":\"\\n- Faster exports.\\n- Fixes a crash.\\n\",\"size\":6400000}"
+
+test "a new version is offered quietly, and installed when it's asked for" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App { version: "1.0.0" }
+        a.show()
+        // The daily check only adds a button.
+        says(mut a, UP_FOUND, NEW)
+        says(mut a, UP_NONE, "")
+        assert a.up is .Found && !a.up_sheet
+        assert a.news.lines() == ["Faster exports.", "Fixes a crash."]
+        assert megabytes(a.news.size) == "6 MB"
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .LookForUpdate, mut cmds)
+        assert a.up is .Checking && a.up_sheet
+        says(mut a, UP_FOUND + ASKED, NEW)
+        assert a.up is .Found && a.up_sheet
+        let r = Rig.open(move a)
+        r.app.up = .Failed { why: "The network connection was lost." }
+        r.draw()
+        r.app.up = .Found
+        update(mut r.app, .GoUpdate, mut cmds)
+        assert r.app.up is .Loading { .. }
+        r.app.native(EV_UPDATE_PROGRESS, 500, "", mut cmds)
+        assert r.app.up == Update.Loading { done: 0.5 }
+        r.draw()
+        // Stopping it keeps the offer.
+        update(mut r.app, .StopUpdate, mut cmds)
+        says(mut r.app, UP_NONE, "")
+        assert r.app.up is .Found && !r.app.up_sheet
+        update(mut r.app, .SkipUpdate, mut cmds)
+        says(mut r.app, UP_NONE, "")
+        assert r.app.up is .None
+    }
+}
+
+test "an update waits for a recording and an export" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App {}
+        assert !a.busy()
+        a.phase = .Live
+        assert a.busy()
+        says(mut a, UP_READY, "")
+        assert a.up is .Ready
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .FinishUpdate, mut cmds)
+        assert !a.note.is_empty()
+        // Looking for one doesn't interrupt a recording either.
+        update(mut a, .LookForUpdate, mut cmds)
+        assert !a.up_sheet && a.phase is .Live
+        a.phase = .Rest
+        a.ed.job = .Running { done: 0.2 }
+        assert a.busy()
+    }
+}
+
+test "no news, and trouble" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App {}
+        let cmds = ui.Cmds.new<Msg>()
+        update(mut a, .LookForUpdate, mut cmds)
+        says(mut a, UP_CURRENT, "")
+        says(mut a, UP_NONE, "")
+        assert a.up is .Current && a.up_sheet
+        update(mut a, .PutUpdateAway, mut cmds)
+        assert a.up is .None && !a.up_sheet
+        // What goes wrong is shown, even when the sheet was put away.
+        says(mut a, UP_FAILED, "No network.")
+        assert a.up is .None && a.note == "Vitrine couldn't update. No network."
+    }
+}
+
+test "a new version says hello once" {
+    provide { QuietEngine, std.sys.MemFs } {
+        let a = App { dir: "/s" }
+        a.greet()
+        assert a.note.is_empty() && a.cfg.version == "1.0.0"
+        a.cfg.version = "0.9.0"
+        a.greet()
+        assert a.note == "Vitrine was updated to 1.0.0."
+        a.note = ""
+        a.greet()
+        assert a.note.is_empty()
     }
 }

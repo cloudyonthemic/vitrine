@@ -96,6 +96,21 @@ pub fn main() fails { std.sys.IoError } {
         }
         shot(dir, "library", mut a, 1280.0, 820.0, vitrine.draw_main)?
 
+        a.version = "0.3.0"
+        a.news = vitrine.News { version: "0.4.0", size: 6200000, notes: "- Exports are up to twice as fast on a Mac with an M1 or M2.\n- Zooms hold still while you scroll.\n- Fixes captions that ran past the edge of a tall video." }
+        a.up = .Found
+        shot(dir, "update_quiet", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        a.up_sheet = true
+        shot(dir, "update", mut a, 1280.0, 820.0, vitrine.draw_main)?
+        a.up = .Loading { done: 0.42 }
+        shot(dir, "update_loading", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.up = .Current
+        shot(dir, "update_none", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.up = .Failed { why: "The Internet connection appears to be offline." }
+        shot(dir, "update_failed", mut a, 1040.0, 700.0, vitrine.draw_main)?
+        a.up = .None
+        a.up_sheet = false
+
         send(mut a, .Open { path: a.entries[0].path.clone() })
         wait(mut a, 2500)
         send(mut a, .Seek { t: 5.2 })
