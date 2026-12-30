@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (30 December 2026)
+
+- Vitrine updates itself. It looks for a new version once a day, shows what's new, and installs it when you say so.
+- **Check for Updates…** is in the menu bar and in the Vitrine menu. **Check for Updates Daily** turns the daily check off.
+- An update waits until a recording or an export has finished.
+- Quitting from the Dock or with ⌘Q really quits. Before, it only closed the window.
+- Every version now has the same signature, so macOS should keep the screen recording permission after an update.
+
+Coming from 0.2.0, install this version by hand one last time, and allow screen recording once more.
+
 ## 0.2.0 (28 December 2026)
 
 The first public version.

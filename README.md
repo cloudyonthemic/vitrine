@@ -38,6 +38,8 @@ You need an Apple silicon Mac with **macOS 26** or later.
 3. Go to **System Settings › Privacy & Security**, scroll down to the message about Vitrine, and click **Open Anyway**.
 4. Click **Allow** in Vitrine and turn it on in System Settings. Back in Vitrine, click **Reopen Vitrine**.
 
+You do this once. After that, Vitrine [updates itself](docs/install.md#update) when you say so.
+
 Or [build it yourself](docs/build.md).
 
 ## Use it
@@ -62,7 +64,7 @@ No recording yet? **Try a sample** makes a short one to play with.
 
 ## Where it stands
 
-Version 0.2 is new. These parts are written but haven't been tried on real hardware yet, so expect rough edges:
+Vitrine is new. These parts are written but haven't been tried on real hardware yet, so expect rough edges:
 
 - blurring or removing what's behind you on camera
 - recording an iPhone or iPad
@@ -71,4 +73,4 @@ Reports are very welcome.
 
 ## Licence
 
-[MIT](LICENSE). Vitrine isn't connected to Screen Studio or any other recorder.
+[MIT](LICENSE). Updates are installed by [Sparkle](https://sparkle-project.org), which is under the MIT licence too. Vitrine isn't connected to Screen Studio or any other recorder.
