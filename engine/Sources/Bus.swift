@@ -9,8 +9,9 @@ enum Ev: Int32 {
     case opened = 20, openFailed = 21, frame = 22, playing = 23, ended = 24, still = 25, film = 26
     case exportProgress = 30, exportDone = 31, exportFailed = 32
     case words = 40, wordsFailed = 41, voiceReady = 42, voiceFailed = 43
-    case chosen = 50, hotkey = 51, menuOpen = 52, menuNew = 53, menuStop = 54, menuQuit = 55, openFile = 56
+    case chosen = 50, hotkey = 51, menuOpen = 52, menuNew = 53, menuStop = 54, menuQuit = 55, openFile = 56, menuUpdate = 57
     case sources = 60, library = 61, sample = 62
+    case update = 70, updateProgress = 71
 }
 
 final class Bus: @unchecked Sendable {
@@ -38,7 +39,7 @@ final class Bus: @unchecked Sendable {
         if let listener { listener(kind, a, text); return }
         lock.lock()
         // Only the newest frame and progress matter, so they never pile up.
-        let lone = kind == .frame || kind == .exportProgress || kind == .elapsed || kind == .film
+        let lone = kind == .frame || kind == .exportProgress || kind == .elapsed || kind == .updateProgress || kind == .film
         if lone, let i = queue.lastIndex(where: { $0.kind == kind.rawValue }) { queue[i] = (kind.rawValue, a, Data(text.utf8)) }
         else { queue.append((kind.rawValue, a, Data(text.utf8))) }
         lock.unlock()

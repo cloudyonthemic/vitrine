@@ -57,6 +57,8 @@ pub extern service EngineSys {
     fn copy_file(path: [u8]) = "vt_copy_file"
     fn dock(on: i32) = "vt_dock"
     fn screen(mut out: [f32]) = "vt_screen"
+    fn update(what: i32) = "vt_update"
+    fn version() -> u64 = "vt_version"
 }
 
 /// Event kinds, as in `engine/Sources/Bus.swift`.
@@ -87,9 +89,12 @@ const EV_MENU_NEW: i32 = 53
 const EV_MENU_STOP: i32 = 54
 const EV_MENU_QUIT: i32 = 55
 const EV_OPEN_FILE: i32 = 56
+const EV_MENU_UPDATE: i32 = 57
 const EV_SOURCES: i32 = 60
 const EV_LIBRARY: i32 = 61
 const EV_SAMPLE: i32 = 62
+const EV_UPDATE: i32 = 70
+const EV_UPDATE_PROGRESS: i32 = 71
 
 pub struct Event { pub kind: i32, pub n: i64, pub text: str }
 
@@ -243,6 +248,10 @@ pub service Engine {
     fn dock(on: bool)
     /// The usable part of the screen the pointer is on, from the bottom left, and its scale.
     fn screen() -> [f32; 5]
+    /// Looks for a new version, or goes on with one. It answers with events.
+    fn update(what: i32)
+    /// This version. Empty outside the app.
+    fn version() -> str
 }
 
 /// Copies the text of the latest event or answer, `n` bytes long.
@@ -325,4 +334,6 @@ pub layer Engine.Live: Engine needs { EngineSys } {
     fn copy_file(path: str) { EngineSys.copy_file(path) }
     fn dock(on: bool) { EngineSys.dock(flag(on)) }
     fn screen() -> [f32; 5] { let out: [f32; 5] = [0.0, 0.0, 1440.0, 900.0, 2.0]; EngineSys.screen(mut out); out }
+    fn update(what: i32) { EngineSys.update(what) }
+    fn version() -> str { take_text(EngineSys.version()) }
 }

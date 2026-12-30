@@ -31,6 +31,8 @@ pub struct Config {
     /// The look that new recordings start with, once the user has chosen one.
     pub styled: bool = false
     pub style: vitrine.core.Edit = vitrine.core.Edit {}
+    /// The version that was open last.
+    pub version: str = ""
 }
 
 /// A block of the timeline that is being dragged.
@@ -148,6 +150,14 @@ pub enum Msg {
     CancelExport
     Reveal
     CopyFile
+    // Updates
+    LookForUpdate
+    GoUpdate
+    SkipUpdate
+    StopUpdate
+    FinishUpdate
+    PutUpdateAway
+    UpdatePage
 }
 
 pub struct App {
@@ -185,6 +195,12 @@ pub struct App {
 
     pub ed: Editor = Editor {}
 
+    /// This version, the new one, and how far the update is.
+    pub version: str = ""
+    pub news: News = News {}
+    pub up: Update = .None
+    pub up_sheet: bool = false
+
     /// Pictures that the window has to be given: the preview, the library's cards, the backgrounds and the still.
     pub new_frame: bool = false
     pub new_cards: bool = false
@@ -206,6 +222,16 @@ pub fn App.load(mut a: App) needs { std.sys.Fs } {
     if a.dir.is_empty() { return }
     let text = std.sys.Fs.read_text(a.settings_file()) catch { _ => return }
     a.cfg = std.json.decode<Config>(text) catch { _ => { a.note = "Your settings couldn't be read, so they were reset."; Config {} } }
+}
+
+/// Says so the first time a new version opens.
+fn App.greet(mut a: App) needs { Engine, std.sys.Fs } {
+    a.version = Engine.version()
+    if a.version.is_empty() || a.version == a.cfg.version { return }
+    let had = a.cfg.version.clone()
+    a.cfg.version = a.version.clone()
+    a.save()
+    if !had.is_empty() { a.tell("Vitrine was updated to ${a.version}.") }
 }
 
 fn App.save(mut a: App) needs { Engine, std.sys.Fs } {
@@ -606,6 +632,9 @@ fn App.native(mut a: App, kind: i32, n: i64, text: str, mut cmds: ui.Cmds<Msg>) 
         EV_MENU_STOP => { if !text.is_empty() { a.tell(text) }; a.stop(true) }
         EV_MENU_OPEN => if a.phase is .Rest { a.show() }
         EV_MENU_QUIT => cmds.send(.Quit)
+        EV_MENU_UPDATE => a.look_for_update()
+        EV_UPDATE => a.updating(n, text)
+        EV_UPDATE_PROGRESS => a.up = .Loading { done: n.to_f64() / 1000.0 }
         EV_OPEN_FILE => if a.phase is .Rest { a.open_recording(text) }
         EV_SOURCES => { a.access = Engine.access(); a.sources = Engine.sources(false) }
         EV_LIBRARY => if !a.editing { a.refresh() }
@@ -810,6 +839,14 @@ fn update(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Engine, std
         .CancelExport => Engine.export_cancel()
         .Reveal => if a.ed.job is .Done { path } { Engine.reveal(path) }
         .CopyFile => if a.ed.job is .Done { path } { Engine.copy_file(path); a.tell("Copied. You can paste the file into another app.") }
+
+        .LookForUpdate => a.look_for_update()
+        .GoUpdate => if a.up is .Found { a.up = .Loading { done: 0.0 }; Engine.update(UPDATE_GO) }
+        .SkipUpdate => { Engine.update(UPDATE_SKIP); a.up_sheet = false; a.up = .None; a.news = News {} }
+        .StopUpdate => { Engine.update(UPDATE_STOP); a.up_sheet = false }
+        .FinishUpdate => if a.up is .Ready { if a.busy() { a.tell("Finish what Vitrine is doing first.") } else { Engine.update(UPDATE_GO) } }
+        .PutUpdateAway => a.put_update_away()
+        .UpdatePage => Engine.update(UPDATE_PAGE)
     }
 }
 

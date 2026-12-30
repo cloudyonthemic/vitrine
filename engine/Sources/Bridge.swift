@@ -268,11 +268,13 @@ final class Engine: @unchecked Sendable {
 private var hotkey: EventHotKeyRef?
 /// Off for the command line and the screenshots.
 private var onDesktop = false
+/// What other programs ask of the app: to open recordings, and to quit.
 private final class FileOpener: NSObject {
     @objc func open(_ e: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let l = e.paramDescriptor(forKeyword: keyDirectObject), l.numberOfItems > 0 else { return }
         for i in 1...l.numberOfItems { if let u = l.atIndex(i)?.fileURLValue { Bus.shared.post(.openFile, 0, u.path) } }
     }
+    @objc func quit(_ e: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) { Bus.shared.post(.menuQuit) }
 }
 private let opener = FileOpener()
 
@@ -281,9 +283,12 @@ private let opener = FileOpener()
     let fd = Bus.shared.open()
     guard desktop != 0 else { return fd }
     onDesktop = true
+    Updating.shared.start()
     MenuBar.shared.install()
     Lights.shared.start()
     NSAppleEventManager.shared().setEventHandler(opener, andSelector: #selector(FileOpener.open(_:reply:)), forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEOpenDocuments))
+    // The Dock, the updater and logging out ask it to quit this way. The window loop would take it for closing the window.
+    NSAppleEventManager.shared().setEventHandler(opener, andSelector: #selector(FileOpener.quit(_:reply:)), forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
     // Control-Option-R starts and stops a recording from anywhere.
     var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
     InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in Bus.shared.post(.hotkey); return noErr }, 1, &type, nil, nil)
@@ -554,10 +559,19 @@ final class MenuBar: NSObject {
         let open = NSMenuItem(title: "Show Recordings", action: #selector(onOpen), keyEquivalent: "")
         let quit = NSMenuItem(title: "Quit Vitrine", action: #selector(onQuit), keyEquivalent: "q")
         for m in [toggle, open, quit] { m.target = self }
-        menu.items = [toggle, open, .separator(), quit]
+        let updates = Updating.shared.items()
+        menu.items = [toggle, open, .separator()] + updates + (updates.isEmpty ? [] : [.separator()]) + [quit]
         it.menu = menu
         item = it
         show(recording: false)
+        fillAppMenu()
+    }
+    /// The menu with the app's name: what Mac apps have at its top, and a Quit that quits.
+    private func fillAppMenu() {
+        guard let m = NSApp.mainMenu?.items.first?.submenu else { return }
+        for x in m.items where x.action == #selector(NSApplication.terminate(_:)) || x.keyEquivalent == "q" { x.target = self; x.action = #selector(onQuit) }
+        let about = NSMenuItem(title: "About Vitrine", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        for (i, x) in ([about] + Updating.shared.items() + [.separator()]).enumerated() { m.insertItem(x, at: i) }
     }
     func show(recording on: Bool) {
         recording = on
