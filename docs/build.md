@@ -21,7 +21,7 @@ If you have a free Apple Development certificate in Xcode, `build.sh` signs with
 ```sh
 blood test                    # the rules, and the app driven by a pretend pointer
 blood check                   # types and names
-blood lint                    # style: seven "silent_catch" warnings are expected
+blood lint                    # style: the "silent_catch" warnings are expected
 ```
 
 To keep test recordings apart from your own, give the app another folder:
@@ -51,7 +51,14 @@ blood run vitrine.shots.main -- /tmp/try /tmp/try/out
 
 ## Make a release
 
-`./release.sh` makes `build/release/Vitrine.dmg` and its fingerprint.
+This needs the two release keys in the Mac's keychain, which only the maintainer has. `./keys.sh` makes them, backs them up and restores them.
+
+1. Set the new version in `assets/Info.plist`: `CFBundleShortVersionString`, and one more in `CFBundleVersion`, which is what the updater compares.
+2. Say what's new in `CHANGELOG.md`, one line for each change. The app shows these lines.
+3. Merge that into `main`, and run `./release.sh`. It makes the disk image, its fingerprint, the signed list of versions and the release notes in `build/release`.
+4. Try the app in the disk image, and then run `./release.sh publish`. From that moment on, every copy of Vitrine offers the update.
+
+Without the update key, installed copies can't be updated any more. Keep the backup from `./keys.sh backup` somewhere other than this Mac.
 
 ## Change the site
 

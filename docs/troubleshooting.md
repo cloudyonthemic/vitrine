@@ -8,7 +8,15 @@ macOS applies the permission the next time Vitrine opens. Click **Reopen Vitrine
 
 ## It asks for screen recording again after an update
 
-macOS ties the permission to one version of the app. In **System Settings › Privacy & Security › Screen & System Audio Recording**, select Vitrine and click **−**. Then open Vitrine and allow it again.
+This is expected once, when you go from version 0.2 to a later one. In **System Settings › Privacy & Security › Screen & System Audio Recording**, select Vitrine and click **−**. Then open Vitrine and allow it again. Later versions share one signature, so macOS should keep the permission.
+
+## Vitrine couldn't update
+
+- Check that Vitrine is in your Applications folder. It can't replace itself while it runs from the disk image or from Downloads.
+- Check that you're online, and try **Check for Updates…** again.
+- Click **Download it yourself**, and drag the new version over the old one. Quit Vitrine first.
+
+If it says that the update is improperly signed, don't install it, and [tell us](https://github.com/cloudyonthemic/vitrine/issues/new/choose).
 
 ## macOS won't open the app
 
